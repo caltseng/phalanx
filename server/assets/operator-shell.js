@@ -123,6 +123,8 @@
       } : undefined;
       return {
         id, itemId, output, delivery,
+        deployment: row.deployment ? { state: row.deployment.state, check: row.deployment.check_name,
+          commit: row.deployment.commit, recoveredBy: row.deployment.recovered_by } : null,
         version: row.version,
         title: row.title,
         goal: row.goal,
@@ -197,7 +199,7 @@
         kind: row.kind, itemId: row.item_id, executionId: row.execution_id, captainId: row.captain_id,
         reason: row.reason, recovery: row.recovery, firstSeen: row.first_seen,
         notifyOwner: row.notify_owner === true, source: row.source,
-        sessionId: row.session_id, retained: row.retained === true
+        sessionId: row.session_id
       };
     }
 

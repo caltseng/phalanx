@@ -36,14 +36,13 @@
     events.set(id, list);
   }
   let question = null;
-  let flags = [];
 
   const open = () => [...items.values()].filter(item => !["completed", "failed", "cancelled"].includes(item.status));
   const closed = () => [...items.values()].filter(item => ["completed", "failed", "cancelled"].includes(item.status))
     .sort((a, b) => Date.parse(b.closedAt) - Date.parse(a.closedAt));
   const source = {
     async list({ kind }) { return { items: kind === "open" ? open() : kind === "closed" ? closed() : [], nextCursor: null }; },
-    async flags() { return { flags }; },
+    async flags() { return { flags: [] }; },
     async captains() { return { captains: [{ ...captain, focus: open().filter(i => i.writer).map(i => i.itemId) }] }; },
     async overview() {
       const rows = open();
@@ -104,9 +103,6 @@
       put("billing", { title: "Fix rounding in invoice totals", repo: "acme/api", stage: "development", status: "queued", createdAt: at(2) });
       put("a11y", { title: "Keyboard navigation for settings", repo: "acme/web", stage: "development", status: "queued", createdAt: at(1) });
       put("cache", { title: "Cache dashboard queries", repo: "acme/api", stage: "development", status: "queued", createdAt: at(1) });
-      flags = [{ kind: "queue_backlogged", executionId: "cache", itemId: "item-cache",
-        reason: "Waiting for writer capacity: 3 of 3 Building slots occupied", recovery: "Starts when a writer releases Building",
-        firstSeen: at(0), notifyOwner: false }];
       refresh();
       await sleep(1800);
       say("The Captain launches one isolated writer per item, each in its own worktree.");
@@ -121,7 +117,6 @@
       say("Self-review passes: the PR is published and the freed slot starts queued work.");
       await step(() => {
         advance("search", "publication", "running", "Self-review passed", { primaryPrUrl: "https://github.com/acme/docs/pull/41" });
-        flags = [];
         advance("cache", "development", "running", "Building slot released; writer launched",
           { writer: writer(), activeStartedAt: new Date().toISOString() });
       });

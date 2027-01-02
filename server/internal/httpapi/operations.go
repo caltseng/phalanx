@@ -646,6 +646,16 @@ var serveWorkHold = withBody(contract.ValidateWorkHold,
 		return h.App.WorkHold(q.ctx, q.route.itemID, q.route.executionID, request, q.key)
 	})
 
+var serveFlagReview = withBody(contract.ValidateFlagReview,
+	func(h *Handler, q *requestState, request contract.FlagReview) (any, error) {
+		if request.CaptainID != nil {
+			q.captainActor = *request.CaptainID
+		} else if q.role != "owner" {
+			return nil, &application.Forbidden{Message: "A runner reviews a flag as an acting Captain"}
+		}
+		return h.App.ReviewMergeFlag(q.ctx, q.route.itemID, q.route.executionID, request, q.actor, q.key)
+	})
+
 var serveExternalDelivery = withBody(contract.ValidateExternalDelivery,
 	func(h *Handler, q *requestState, request contract.ExternalDelivery) (any, error) {
 		if request.CaptainID != nil {

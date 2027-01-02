@@ -157,6 +157,8 @@ type ActiveWorkProjection struct {
 	LastProgressAt, ProgressNote                    *string
 	ActionCaptainID, Action, ActionCreatedAt        *string
 	ActionReason                                    *string
+	// Held marks an execution parked on a recorded external hold.
+	Held bool
 }
 
 type IssueClosureCandidate struct {
@@ -270,6 +272,7 @@ type QuarantineWait struct {
 type OperatorOpenCount struct {
 	Status                       string
 	Blocked, FinalizationStalled bool
+	WaitTrigger                  string
 	Count                        int64
 }
 

@@ -14,7 +14,7 @@ repair action; mapped repositories keep reconciling. Invalid config leaves the l
 map in service. Changes to other reconciler settings require a safe operator-controlled
 restart.
 
-The server derives flags from the latest observation of each open execution: `head_drift`, `pr_closed`, `merge_conflict`, `wrong_base` (the PR's base isn't the item's target branch), `checks_failed`, `review_feedback`, `unpublished_branch_merged` (item branch reachable from its base with no PR) and `pre_pr_checks_failed`. An observation older than 15 minutes keeps its flags, marked with when it was seen, and adds `observation_stale`. While the observed head differs from the execution's recorded candidate, only `head_drift` reports it: `merge_conflict`, `checks_failed` and `pre_pr_checks_failed` describe that superseded head, so they wait for an observation of the candidate. Each reconciler with no heartbeat for 15 minutes raises its own `reconciler_stale`. An incomplete GitHub read posts nothing, so earlier flags stand, and backs that repository off until a later pass.
+The server derives flags from the latest observation of each open execution: `head_drift` (from a handoff or held candidate), `pr_closed`, `merge_conflict`, `wrong_base` (the PR's base isn't the item's target branch), `checks_failed`, `review_feedback`, `unpublished_branch_merged` (item branch reachable from its base with no PR) and `pre_pr_checks_failed`. An observation older than 15 minutes keeps its flags, marked with when it was seen, and adds `observation_stale`. While the observed head differs from the execution's recorded candidate, `merge_conflict`, `checks_failed` and `pre_pr_checks_failed` describe that superseded head, so they wait for an observation of the candidate. Each reconciler with no heartbeat for 15 minutes raises its own `reconciler_stale`. An incomplete GitHub read posts nothing, so earlier flags stand, and backs that repository off until a later pass.
 
 ```text
 python -m phalanx reconcile --config reconciler.json --state C:\phalanx-reconciler
@@ -333,9 +333,9 @@ the board wait and suppresses dispatch-overdue warnings but never reserves capac
 Dependencies, dispatch pause, retry, Building/Total capacity and PR-rework preference remain
 authoritative waits. Eligible work with free Building/Total raises `idle_capacity_with_queued_work`
 immediately; `captain_idle_with_work` marks 60-minute dispatch overdue. Fill capacity via
-[Captain workflow](../phalanx/prompts/captain.md#every-wake); capacity/pause use the 30-minute
-`queue_backlogged` budget; scope, uninitialized authority and repository/trust blockers use
-the 30-minute `pickup_blocked` flag with owner notification.
+[Captain workflow](../phalanx/prompts/captain.md#every-wake). Capacity and pause waits
+show on the item; scope, uninitialized authority and repository/trust blockers use
+the 30-minute `pickup_blocked` flag.
 
 Resolve checkout blockers through [onboarding](install.md#onboard-a-repository-in-one-step).
 Report native trust blocks with
@@ -372,8 +372,8 @@ creator also verifies ownership, runtime authority and fresh native/Phalanx elig
 the cleanup policy. A passing check alone cannot authorize an archive.
 
 Record each archive call's outcome with `shift archive-result`. Refused or uncertain archives
-stay `refused`, are escalated once and keep the durable `orphan_session` flag until verified
-archival; neither records nor flags change execution state. The
+stay `refused` and keep an `orphan_session` flag for Captains until verified archival;
+neither records nor flags change execution state. The
 [cleanup policy](../phalanx/prompts/cleanup.md#creator-owned-cleanup) owns the procedure,
 including cleanup-only wakes for ending Captains. A creator, including a keeper run, archives
 its Captain only after a clean handoff; staleness alone is insufficient. The current Captain
@@ -454,4 +454,4 @@ Forwarding is composed into `shift prompt captain`, `shift prompt keeper` and ge
 handoffs. Existing chats don't receive prompt changes automatically; refresh them under the
 [policy adoption boundary](deployment.md#standing-authority-for-compatible-upgrades).
 
-Watch the run on the [operator board](work-items.md#operator-work-board), which shows each item's writer, the live Captains and the flags. `GET /v1/captains` and `GET /v1/flags` return the same data.
+Watch the run on the [operator board](work-items.md#operator-work-board), which shows what needs you, each item's writer and the live Captains. `GET /v1/captains` and `GET /v1/flags` return Captains and flags.

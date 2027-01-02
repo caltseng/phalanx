@@ -3,17 +3,15 @@
 
   const GLYPH = { attn: "!", ok: "✓", fail: "✕", muted: "–" };
   const DISPLAY_LABEL = { checked_in: "Merged", no_change: "Verified no change" };
-  // Flag kind: [what happened, who acts next]. Recorded owner notices and recovery text can override the actor.
+  // Problem kind: [what happened, who fixes it]. Recovery text can override the actor.
   const FLAG_KINDS = {
     active_overdue: ["Still running after 90 minutes", "captain"],
     captain_idle_with_work: ["Ready for over an hour with no writer", "captain"],
     captain_stale: ["Stopped sending heartbeats", "captain"],
     checks_failed: ["Required PR checks failed", "writer"],
     checks_refresh_failed: ["Prepared checks could not be refreshed", "captain"],
-    deployed: ["Deployed", "nobody"],
     deployment_failed: ["Deployment failed", "captain"],
-    deployment_missing: ["Deployment did not finish within 24 hours", "you"],
-    deployment_pending: ["Deployment has not finished yet", "nobody"],
+    deployment_missing: ["Deployment did not finish within 24 hours", "captain"],
     draft_required: ["PR is ready but should have stayed a draft", "writer"],
     duplicate_writer: ["A second session is working on this item", "captain"],
     flaky_test_suspected: ["Test looks flaky", "captain"],
@@ -34,7 +32,6 @@
     pr_closed: ["PR was closed without merging", "captain"],
     pre_pr_checks_failed: ["Local checks failed", "writer"],
     quarantine_soak_overdue: ["Quarantined test has not finished its trial runs", "captain"],
-    queue_backlogged: ["Waiting longer than usual for a writer", "nobody"],
     reconciler_stale: ["Stopped reporting to the server", "captain"],
     review_feedback: ["PR has unresolved review feedback", "writer"],
     unpublished_branch_merged: ["Branch merged without a pull request", "captain"],
@@ -76,15 +73,12 @@
 
   function flagName(flag) {
     const kind = flagKind(flag);
-    if (kind === "orphan_session" && flag.retained) return "Kept until its writer ends";
     if (kind === "orphan_session" && /^Session \S+ archive /.test(flag.reason || "")) return "Could not be archived";
     return FLAG_KINDS[kind]?.[0] || sentenceCase(label(kind));
   }
 
   function flagActor(flag) {
     const recovery = flag.recovery || "";
-    if (flag.notifyOwner || /^(The owner|Operator)\b/.test(recovery)) return "you";
-    if (/^(Informational|Acknowledged)\b/.test(recovery)) return "nobody";
     if (/^(The writer|Assessment\/action actor: Writer)\b/.test(recovery)) return "writer";
     return FLAG_KINDS[flagKind(flag)]?.[1] || "captain";
   }
@@ -194,8 +188,6 @@
   const LINE = { fill: "none", stroke: "currentColor", "stroke-width": "1.5" };
   const TOOL = { ...LINE, "stroke-linecap": "round", "stroke-linejoin": "round" };
   const SHIELD = ["M8 1 14 3V7Q14 12 8 15 2 12 2 7V3Z", LINE];
-  const FLAG = (fill) => ["0 0 16 16", ["M3 15V1", LINE],
-    ["M4 2Q7 0 10 2T15 2L12 6 15 9Q12 11 9 9T4 9Z", { ...LINE, fill, class: "pennant" }]];
   // Each icon is [viewBox, ...[path, attributes]].
   const ICONS = {
     run: ["0 0 12 16",
@@ -211,8 +203,6 @@
       ["M14 37H23L18 52H9Z", FILL]],
     machine: ["0 0 16 16", ["M2 2H14V11H2ZM8 11V14M5 14H11", TOOL]],
     tooling: ["0 0 16 16", ["M5 4 1 8 5 12M11 4 15 8 11 12M9 2 7 14", TOOL]],
-    flag: FLAG("none"),
-    notify: FLAG("currentColor"),
     handoff: ["0 0 16 16", ["M9 2A6 6 0 1 0 13.5 10M8 5L12 8L8 11M4 8H12", { ...TOOL, "stroke-width": "1.7" }]],
     idle: ["0 0 16 16", SHIELD],
     wait: ["0 0 16 16", SHIELD, ["M5 6H11M5 9H11", LINE]],
@@ -304,13 +294,23 @@
     return h("span", { class: "runtime-icon", role: "img", title: name, "aria-label": name }, glyph);
   }
 
+  // Sessions left open never need the owner; steps to reopen a Captain belong to the no-Captain entry.
+  function needsOwner(flag) {
+    return flag.notifyOwner && !["orphan_session", "captain_app_recovery"].includes(flag.kind);
+  }
+
+  // Phalanx raises some questions itself; those wait on a Captain, not the owner.
+  function asksOwner(item) {
+    return item.status === "waiting_for_input" && item.nextStep?.actor.kind !== "captain";
+  }
+
   function tone(item) {
     if (item.outcome) {
       const outcome = outcomeKey(item);
       if (["draft_published", "ready_for_check_in"].includes(outcome)) return "handoff";
       return outcome === "failed" ? "fail" : outcome === "cancelled" ? "muted" : "ok";
     }
-    if (item.status === "waiting_for_input") return "attn";
+    if (item.status === "waiting_for_input") return asksOwner(item) ? "attn" : "wait";
     if (item.status === "failed") return "fail";
     if (item.status === "running") return "run";
     if (item.finalizationStalled) return "attn";
@@ -318,18 +318,10 @@
     return "idle";
   }
 
-
   function glyph(kind, text, markKind) {
     return h("span", { class: "glyph t-" + kind, title: text },
       markKind || ["run", "wait", "idle", "handoff"].includes(kind) ? mark(markKind || kind) : h("span", { "aria-hidden": "true", text: GLYPH[kind] }),
       h("span", { class: "sr-only", text }));
-  }
-
-  function flagGlyph(notify, informational = false) {
-    const text = notify ? "notifies owner" : informational ? "information" : "flag";
-    return h("span", { class: "glyph flag-mark", title: text },
-      informational && !notify ? h("span", { "aria-hidden": "true", text: "i" }) :
-        mark(notify ? "notify" : "flag"), h("span", { class: "sr-only", text }));
   }
 
   function captainEnvironment(captain) {
@@ -338,7 +330,7 @@
   }
 
   function captainHelmet(id, captain, focus) {
-    const health = captain?.live ? "run" : captain?.stale ? "attn" : "muted";
+    const health = captain?.live ? "run" : "muted";
     const word = captain?.live ? "live" : captain?.stale ? "stale" : captain?.state || "status unavailable";
     return colorIdentity(id, sessionNode(captain, { class: "captain-helmet",
       title: "Captain " + short(id) + " · " + word,
@@ -353,6 +345,6 @@
 
   window.PhalanxOperatorFormat = { brand, label, short, firstLine, epoch, localTime, stamp, ago, updateAge,
     flagKind, flagName, flagActor,
-    closedTiming, sessionTarget, sessionNode, prNumber, outcomeKey, legacySupersedingItem, shortfall, tone,
-    toolbarIcon, runtimeIcon, glyph, flagGlyph, captainEnvironment, captainHelmet, reserveHelmets, machineMarker };
+    closedTiming, sessionTarget, sessionNode, prNumber, outcomeKey, legacySupersedingItem, shortfall, needsOwner, asksOwner, tone,
+    toolbarIcon, runtimeIcon, glyph, captainEnvironment, captainHelmet, reserveHelmets, machineMarker };
 })();

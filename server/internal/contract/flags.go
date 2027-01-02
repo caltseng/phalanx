@@ -44,6 +44,34 @@ func ValidateFlagKey(value any, keys []string) (FlagKey, []Issue) {
 	return result, v.issues
 }
 
+// FlagReview is what a Captain or the owner concluded about a past merge that raised a flag.
+type FlagReview struct {
+	Kind      string  `json:"kind"`
+	Outcome   string  `json:"outcome"`
+	CaptainID *string `json:"captain_id"`
+}
+
+func ValidateFlagReview(value any, keys []string) (FlagReview, []Issue) {
+	body, ok := object(value)
+	at := []any{"body"}
+	if !ok {
+		return FlagReview{}, modelIssue(at)
+	}
+	v, result := validator{}, FlagReview{}
+	if value, exists := v.required(body, "kind", at); exists {
+		result.Kind = v.text(value, location(at, "kind"), false, 0, 0, flagKind)
+	}
+	if value, exists := v.required(body, "outcome", at); exists {
+		result.Outcome = v.text(value, location(at, "outcome"), true, 1, 4000, nil)
+	}
+	if value, exists := body["captain_id"]; exists && value != nil {
+		text := v.text(value, location(at, "captain_id"), false, 0, 0, identifier)
+		result.CaptainID = &text
+	}
+	v.extras(keys, []string{"kind", "outcome", "captain_id"}, at)
+	return result, v.issues
+}
+
 func ValidateFlag(value any, keys []string) (Flag, []Issue) {
 	body, ok := object(value)
 	at := []any{"body"}

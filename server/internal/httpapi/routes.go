@@ -180,6 +180,7 @@ var routes = []routeSpec{
 	{"/v1/items/{itemID}/executions/{executionID}/hold", "POST", "workHold", ownerRunner, noOrigin, jsonBody | keyOptional, serveWorkHold},
 	{"/v1/items/{itemID}/executions/{executionID}/external-delivery", "POST", "externalDelivery", ownerRunner, noOrigin, jsonBody | keyOptional, serveExternalDelivery},
 	{"/v1/items/{itemID}/executions/{executionID}/host-merge", "POST", "hostMerge", runnerOnly, noOrigin, jsonBody, serveHostMerge},
+	{"/v1/items/{itemID}/executions/{executionID}/flag-review", "POST", "flagReview", ownerRunner, noOrigin, jsonBody | keyOptional, serveFlagReview},
 	{"/v1/items/{itemID}/executions/{executionID}/writer", "POST", "writerRegister", ownerRunner, noOrigin, jsonBody, serveWriterRegister},
 	{"/v1/items/{itemID}/executions/{executionID}/writer", "PATCH", "writerUpdate", ownerRunner, noOrigin, jsonBody, serveWriterUpdate},
 	{"/v1/items/{itemID}/executions/{executionID}/result", "POST", "writerResult", writerOnly, noOrigin, jsonBody | keyOptional, serveWriterResult},

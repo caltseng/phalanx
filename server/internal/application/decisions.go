@@ -294,7 +294,7 @@ func prObserved(state State, evidence Evidence) (State, error) {
 	if present(pr.MergeCommit) && evidence.OffBase {
 		state.ReadyRevision = nil
 		return waiting(state, WaitingForInput,
-			&Wait{pr.URL + " was merged into a branch other than the item's target", "owner reply"})
+			&Wait{pr.URL + " was merged into a branch other than the item's target", captainReply})
 	}
 	if present(pr.MergeCommit) {
 		if pr.Draft {
@@ -322,7 +322,7 @@ func prObserved(state State, evidence Evidence) (State, error) {
 	}
 	if pr.Closed {
 		state.ReadyRevision = nil
-		return waiting(state, WaitingForInput, &Wait{pr.URL + " was closed without merging", "owner reply"})
+		return waiting(state, WaitingForInput, &Wait{pr.URL + " was closed without merging", captainReply})
 	}
 	if !evidence.PRReady || evidence.OffBase || state.ExternalHold != nil {
 		state.ReadyRevision = nil

@@ -188,7 +188,7 @@ func (tx *Tx) visitReadyQueue(cutoffMS int64, suffix string, parameters []any, v
 func (tx *Tx) ActiveCaptainHolds() ([]storage.CaptainHold, error) {
 	rows, err := tx.conn.QueryContext(tx.ctx, `SELECT action.execution_id,action.captain_id,action.reason
 		FROM captain_actions AS action JOIN executions AS execution ON execution.id=action.execution_id
-		WHERE action.action=`+tx.text("held")+` AND execution.status=`+tx.text("queued")+` AND action.version=execution.version
+		WHERE action.action=`+tx.text("held")+` AND execution.status IN (`+tx.text("queued")+`,`+tx.text("waiting_for_external")+`) AND action.version=execution.version
 		AND NOT EXISTS(SELECT 1 FROM captain_actions AS latest
 			WHERE latest.execution_id=action.execution_id AND latest.version=action.version
 			AND (latest.created_at,latest.`+tx.ordinal()+`)>(action.created_at,action.`+tx.ordinal()+`))`)
@@ -284,23 +284,21 @@ func (tx *Tx) UnresolvedArchives(limit int) ([]storage.UnresolvedArchive, error)
 	return result, rows.Err()
 }
 
-func (tx *Tx) ActiveOverdue(cutoff, executionID string, limit int) ([]storage.ActiveWorkProjection, error) {
+func (tx *Tx) ActiveOverdue(cutoff, executionID string) ([]storage.ActiveWorkProjection, error) {
 	query := `SELECT e.id,e.item_id,e.stage,e.status,e.state_json,
 		(SELECT ` + tx.aggregateText("min", "started_at") + ` FROM attempts WHERE execution_id=e.id) AS started_at,
 		w.id,w.captain_id,w.session_id,w.last_progress_at,w.progress_note,
-		a.captain_id,a.action,a.created_at,a.reason
+		a.captain_id,a.action,a.created_at,a.reason,(` + tx.waitingOnHold() + `)
 		FROM executions e LEFT JOIN writers w ON w.execution_id=e.id AND w.ended_at IS NULL
 		LEFT JOIN captain_actions a ON a.` + tx.ordinal() + `=(SELECT latest.` + tx.ordinal() + ` FROM captain_actions latest
 			WHERE latest.execution_id=e.id ORDER BY latest.created_at DESC,latest.` + tx.ordinal() + ` DESC LIMIT 1)
-		WHERE e.status NOT IN ` + tx.terminalStatuses() + ` AND (SELECT ` + tx.aggregateText("min", "a.started_at") + ` FROM attempts a WHERE a.execution_id=e.id)<?
-		AND NOT (` + tx.waitingOnHold() + `)`
+		WHERE e.status NOT IN ` + tx.terminalStatuses() + ` AND (SELECT ` + tx.aggregateText("min", "a.started_at") + ` FROM attempts a WHERE a.execution_id=e.id)<?`
 	parameters := []any{cutoff}
 	if executionID != "" {
 		query += " AND e.id=?"
 		parameters = append(parameters, executionID)
 	}
-	parameters = append(parameters, limit)
-	rows, err := tx.conn.QueryContext(tx.ctx, query+" ORDER BY started_at,e.id LIMIT ?", parameters...)
+	rows, err := tx.conn.QueryContext(tx.ctx, query+" ORDER BY started_at,e.id", parameters...)
 	if err != nil {
 		return nil, err
 	}
@@ -310,7 +308,7 @@ func (tx *Tx) ActiveOverdue(cutoff, executionID string, limit int) ([]storage.Ac
 		var row storage.ActiveWorkProjection
 		if err := rows.Scan(&row.ID, &row.ItemID, &row.Stage, &row.Status, &row.StateJSON, &row.StartedAt,
 			&row.WriterID, &row.CaptainID, &row.SessionID, &row.LastProgressAt, &row.ProgressNote,
-			&row.ActionCaptainID, &row.Action, &row.ActionCreatedAt, &row.ActionReason); err != nil {
+			&row.ActionCaptainID, &row.Action, &row.ActionCreatedAt, &row.ActionReason, &row.Held); err != nil {
 			return nil, err
 		}
 		result = append(result, row)

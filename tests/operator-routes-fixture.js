@@ -366,10 +366,10 @@
     holdRoutedTimeline = true;
     app.doc.querySelector('[data-action="refresh"]').click();
     await until(() => releaseRoutedTimeline && app.doc.querySelector(".health strong").textContent === "Stale");
-    assert(!app.doc.querySelector(".detail .cmd") && app.doc.querySelector(".detail .ask").textContent.includes("Previous question"),
+    assert(!app.doc.querySelector(".detail .cmd") && app.doc.querySelector(".detail").textContent.includes("Previous question"),
       "A newer current execution hides the old reply before the timeline responds");
     releaseRoutedTimeline();
-    await until(() => app.doc.querySelector(".health strong").textContent === "Live" && !app.doc.querySelector(".detail .ask"));
+    await until(() => app.doc.querySelector(".health strong").textContent === "Live" && !app.doc.querySelector(".detail").textContent.includes("Previous question"));
     releaseRoutedTimeline = null;
     routedRow = { ...row, id: replacement, version: 4 };
     app.doc.querySelector('[data-action="refresh"]').click();
@@ -733,7 +733,7 @@
     const captainLinks = captainRows.querySelectorAll('a[href="' + captainUrl + '"]');
     assert(captainLinks.length === 2 && [...captainLinks].every(link => link.tabIndex === 0) &&
       captainLinks[0].querySelector(".mark-captain"), "HTTP adapter links both Captain helmet and name to the recorded app");
-    assert(!captainRows.querySelector(".captains .t-attn").textContent.includes("compactions") &&
+    assert(!captainRows.querySelector(".captains .row:not(.t-run)").textContent.includes("compactions") &&
       captainRows.textContent.includes("compactions 4") && captainRows.textContent.includes("compactions 0") &&
       !captainRows.textContent.includes("opaque-hash"), "HTTP adapter displays known counters and hides unknown telemetry");
     const heights = [];

@@ -16,6 +16,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 from uuid import uuid4
 
 from phalanx.api_client import APIClient, APIError, ExecutionPaginationError, iter_executions
+from phalanx.flag_actions import review_flag
 from phalanx.flaky import WINDOW, Ledger, flag_kind
 from phalanx.local_checks import run_check
 from phalanx.github import DEPLOYMENT_WINDOW, CommitChecks, GitHubClient, GitHubError, HTTPResponse
@@ -142,8 +143,8 @@ class ObservationRouteTest(SharedServerFixture, unittest.TestCase):
             feedback=["alice: fix"]))
         self.request(f"{self.execution}/local-checks", RUNNER, {"head": OTHER, "failures": ["lint: failed"]})
         flags = self.flags()
-        self.assertEqual(set(flags), {"head_drift", "review_feedback"})
-        self.assertTrue(flags["head_drift"]["recovery"].startswith("Informational"))
+        # The writer records the new head with its next result, so the drift itself needs nobody.
+        self.assertEqual(set(flags), {"review_feedback"})
         self.request(self.post, RUNNER, self.body(2, pr=self.pull(mergeable=False)))
         self.assertEqual(set(self.flags()), {"merge_conflict"})
         self.request(f"{self.execution}/local-checks", RUNNER,
@@ -571,7 +572,7 @@ class ClosedReadyReconcilerTest(SharedServerFixture, unittest.TestCase):
                     if merged_head is not None:
                         flag = {"kind": "merge_outside_check_in_target", "item_id": item["id"],
                                 "execution_id": execution_id}
-                        self.assertTrue(owner.call("/v1/flags/clear", flag)["cleared"])
+                        review_flag(owner.call, item["id"], execution_id, flag["kind"], "Merged by the owner")
                         # A pass that already selected the PR can still post fresh metadata.
                         response = api.call(f"/v1/items/{item['id']}/executions/{execution_id}/github-observation", {
                             "observed_at": datetime.now(UTC).isoformat(), "target_base": "main",
@@ -735,9 +736,7 @@ class ClosedReadyReconcilerTest(SharedServerFixture, unittest.TestCase):
                     self.assertEqual(flags.keys(), expected)
                     for kind, flag in flags.items():
                         self.assertIn(primary, flag["reason"])
-                        cleared = owner.call("/v1/flags/clear", {
-                            "kind": kind, "item_id": item["id"], "execution_id": before["id"]})
-                        self.assertTrue(cleared["cleared"])
+                        review_flag(owner.call, item["id"], before["id"], kind, "Owner merged it on purpose")
                     if merged:
                         # An already in-flight pass may post new metadata for the same merge.
                         observation["pr"]["additions"] = 17
@@ -747,7 +746,8 @@ class ClosedReadyReconcilerTest(SharedServerFixture, unittest.TestCase):
                     self.assertEqual(reconciler.run_pass(), {"observed": 0, "checked": 0, "errors": []})
                     self.assertEqual([call.args for call in read.call_args_list], [(7,)] * (1 if historical else 2))
                 after = api.call(item_path)["execution"]
-                self.assertEqual((after["version"], after["state"]), (before["version"], before["state"]))
+                # Each recorded review is one audit event; the closed state never changes.
+                self.assertEqual((after["version"], after["state"]), (before["version"] + len(expected), before["state"]))
 
     def test_registered_primary_nondefault_head_replaces_historical_observation(self):
         api = APIClient(self.url, RUNNER)

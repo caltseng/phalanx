@@ -3,10 +3,10 @@
 
   const { h, safeUrl } = window.PhalanxOperatorHelpers;
   const { label, short, firstLine, epoch, stamp, ago, closedTiming, sessionTarget, sessionNode,
-    prNumber, outcomeKey, legacySupersedingItem, shortfall, tone, runtimeIcon, glyph, flagGlyph, captainEnvironment,
-    captainHelmet, machineMarker, localTime, flagKind, flagName, flagActor } = window.PhalanxOperatorFormat;
+    prNumber, outcomeKey, legacySupersedingItem, shortfall, tone, asksOwner, runtimeIcon, glyph, captainEnvironment,
+    captainHelmet, machineMarker, localTime, flagKind, flagName } = window.PhalanxOperatorFormat;
 
-  // Flags keyed by execution so rows can carry them as chips.
+  // Known problems keyed by execution or item.
   function flagIndex(flags) {
     const index = new Map();
     for (const flag of flags) {
@@ -22,16 +22,16 @@
     return [...(index.get(item.id) || []), ...(item.itemId ? index.get(item.itemId) || [] : [])];
   }
 
-  function rowReason(item, flags) {
+  function rowReason(item) {
     return firstLine(item.nextStep?.summary) || firstLine(item.waitReason) ||
-      firstLine(item.nextAction) || firstLine(item.writer?.progressNote) || firstLine(flags[0]?.reason) ||
+      firstLine(item.nextAction) || firstLine(item.writer?.progressNote) ||
       firstLine(item.resumeTrigger) || label(item.status);
   }
 
   // Dependency waits name each prerequisite by title, linked to its item page, when the shown
   // reason is exactly the readable sentence built from those prerequisites.
-  function reasonCell(item, flags) {
-    const text = rowReason(item, flags);
+  function reasonCell(item) {
+    const text = rowReason(item);
     const className = "reason" + (item.status === "queued" || item.status === "waiting_for_external" || item.waitReason
       ? " reason-summary" : "");
     const dependencies = item.waitDependencies || [];
@@ -100,14 +100,6 @@
     return h("span", { class: "pr faint", text: "—" });
   }
 
-  function chips(flags) {
-    return flags.map(flag => h("span", { class: "chip " +
-      (flag.kind === "deployed" ? "c-good" : flag.notifyOwner ? "c-attn" :
-        flag.kind === "queue_backlogged" ? "c-info" : "c-warn"),
-      title: flag.reason + " · " + flag.recovery }, flagGlyph(flag.notifyOwner, flag.kind === "queue_backlogged"), " ",
-      h("span", { text: flagName(flag) })));
-  }
-
   function captainReference(id, captains) {
     const captain = captains.find(row => row.id === id);
     const word = captain?.live ? "live" : captain?.stale ? "stale" : captain?.state === "ended" ? "ended" : "status unavailable";
@@ -134,22 +126,21 @@
       runtimeIcon(captain?.runtime || item.writer?.runtime));
   }
 
-  function needsLabel(item, flags) {
-    if (item.status === "waiting_for_input") return "Review and reply";
-    if (item.finalizationStalled) return "Review stalled finalization";
-    if (item.status === "failed") return "Review failure";
-    if (flags.some(flag => flag.kind === "host_merge_authorization")) return "Allow host merge";
-    return "Review alert";
+  // What the owner has to do. Everything else on the board is somebody else's job.
+  function ownerAction(item, escalated) {
+    return [asksOwner(item) && "Answer: " + (firstLine(item.waitReason) || "open the item to read the question"),
+      item.finalizationStalled && "Check report storage, then open the item and retry saving the report",
+      ...new Set(escalated.map(flag => flag.kind === "host_merge_authorization" ? "Allow host merge" : firstLine(flag.recovery)))].filter(Boolean).join(" · ");
   }
 
-  function itemRow(item, kind, flags, now, { expanded, changedAt, captains, recordReport }) {
+  function itemRow(item, kind, escalated, now, { expanded, changedAt, captains, recordReport }) {
     const awaiting = kind === "awaiting";
     const closed = kind === "closed" || awaiting;
     const needsAction = kind === "needs" && !expanded;
     const queueSummary = kind === "open" && !expanded;
     const outcome = outcomeKey(item);
     const cancelled = closed && outcome === "cancelled";
-    const itemTone = tone(item);
+    const itemTone = kind === "needs" ? "attn" : tone(item);
     const title = h("button", { type: "button", class: "title", "data-item": item.id, "data-focus": "item:" + item.id,
       "aria-expanded": String(expanded), "aria-controls": "detail-" + item.id, title: item.title, text: item.title });
     const stateText = closed ? label(outcome) : label(item.status);
@@ -163,8 +154,8 @@
     const wanted = closed ? shortfall(item) : "";
     const actionId = "action-" + item.id;
     if (needsAction) title.setAttribute("aria-describedby", actionId);
-    const reason = !closed && !needsAction && reasonCell(item, flags);
-    const cells = needsAction ? [h("span", { class: "owner-action", id: actionId, text: needsLabel(item, flags) })] : closed ? [
+    const reason = !closed && !needsAction && reasonCell(item);
+    const cells = needsAction ? [h("span", { class: "owner-action", id: actionId, text: ownerAction(item, escalated) })] : closed ? [
       h("span", { class: "stage", title: prStatus ? stateText : null, text: cancellationSummary ? "" : prStatus || stateText }),
       h("span", { class: "age" }, h("span", { class: "closed-prefix", text: timingLabel + " " }),
         ago(item.closedAt, now, { "aria-label": awaiting ? "Handed off" : "Closed" })),
@@ -180,13 +171,11 @@
           { "aria-label": item.activeStartedAt ? "Active since" : "Queued since" })),
       prCell(item, recordReport),
       writerCell(item),
-      queueSummary ? h("span", { class: "row-notes" },
-        reason, flags.length ? h("span", { class: "row-flags" }, chips(flags)) : null) : reason
+      queueSummary ? h("span", { class: "row-notes" }, reason) : reason
     ];
     const line = h("div", { class: "line" + (needsAction ? " needs-line" : queueSummary ? " queue-line" : "") },
       glyph(itemTone, stateText),
-      h("span", { class: "name" }, !needsAction && itemCaptain(item, captains), title,
-        !needsAction && !queueSummary && chips(flags)),
+      h("span", { class: "name" }, !needsAction && itemCaptain(item, captains), title),
       !needsAction && h("span", { class: "repo", title: item.repo, text: item.repo }),
       cells);
     const row = h("li", { class: "row t-" + itemTone + (cancelled ? " cancelled" : "") + (expanded ? " open" : "") +
@@ -256,9 +245,6 @@
     return h("ul", { class: "rows " + columns }, rows);
   }
 
-  const ACTORS = ["you", "captain", "writer", "nobody"];
-  const NEXT = { you: "You act next", captain: "A Captain acts next", writer: "A writer acts next",
-    nobody: "Nobody needs to act" };
   const FLAG_ROWS = 20;
   // Titles and session, runner and test names can embed IDs; the expanded row keeps the exact text.
   const withoutIds = text => text.replace(/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|[0-9a-f]{12,}/gi, "…");
@@ -295,24 +281,21 @@
   function flagKey(flag, subjects) {
     const prUrl = flagPr(flag, subjects);
     return prUrl ? "pr:" + prUrl : workKey(flag) ? "work:" + (flag.itemId || flag.executionId)
-      : flagKind(flag) === flag.kind ? [flag.kind, flagName(flag), flagActor(flag)].join(":") : flag.kind;
+      : flagKind(flag) === flag.kind ? flag.kind + ":" + flagName(flag) : flag.kind;
   }
 
   function flagEntries(flags, subjects) {
     const entries = new Map();
     for (const flag of flags) {
-      const actor = flagActor(flag);
       const prUrl = flagPr(flag, subjects);
       const key = flagKey(flag, subjects);
-      if (!entries.has(key)) entries.set(key, { key, prUrl, actor, flags: [], firstSeen: null });
+      if (!entries.has(key)) entries.set(key, { key, prUrl, flags: [], firstSeen: null });
       const entry = entries.get(key);
       entry.flags.push(flag);
-      if (ACTORS.indexOf(actor) < ACTORS.indexOf(entry.actor)) entry.actor = actor;
       const seen = epoch(flag.firstSeen);
       if (seen != null && (entry.firstSeen == null || seen < entry.firstSeen)) entry.firstSeen = seen;
     }
-    return [...entries.values()].sort((a, b) => ACTORS.indexOf(a.actor) - ACTORS.indexOf(b.actor) ||
-      (a.firstSeen ?? Infinity) - (b.firstSeen ?? Infinity));
+    return [...entries.values()].sort((a, b) => (a.firstSeen ?? Infinity) - (b.firstSeen ?? Infinity));
   }
 
   function flagHeading(entry, subjects) {
@@ -342,27 +325,30 @@
     const text = (name, value) => value && h("div", { class: "block" },
       h("h4", {}, name + " ", copyable(name, value)), h("p", { class: "pre", text: value }));
     const seen = epoch(flag.firstSeen);
-    const facts = [["Flag", flag.kind], ["First seen", seen == null ? flag.firstSeen : new Date(seen).toISOString(), stamp(seen)],
+    const facts = [["Kind", flag.kind], ["First seen", seen == null ? flag.firstSeen : new Date(seen).toISOString(), stamp(seen)],
       ["PR", prUrl], ["Item ID", flag.itemId], ["Execution ID", flag.executionId], ["Captain ID", flag.captainId],
       ["Session ID", flag.sessionId]].filter(([, value]) => value);
     return h("li", {}, h("h3", { text: flagName(flag) }),
-      text("Evidence", flag.reason), text("Recovery", flag.recovery),
+      text("Evidence", flag.reason), text("What to do", flag.recovery),
       h("dl", { class: "flag-facts" }, facts.map(([name, value, shown]) => h("div", {},
         h("dt", { text: name }), h("dd", {}, h("code", { text: shown || value }), copyable(name, value))))),
       flag.captainId && captainReference(flag.captainId, captains));
   }
 
+  // An escalated problem states what is wrong and what the owner does. Work for a Captain only names the problem.
   function flagRow(entry, subjects, now, expandedFlags, captains) {
     const expanded = expandedFlags.has(entry.key);
     const heading = flagHeading(entry, subjects);
     const id = "flag-detail-" + entry.key.replace(/[^\w-]/g, "_");
-    const tones = { you: "attn", nobody: entry.flags.every(flag => flag.kind === "deployed") ? "ok" : "info" };
-    return h("li", { class: "flag-row t-" + (tones[entry.actor] || "wait") + (expanded ? " open" : ""), "data-flag": entry.key },
+    const escalated = entry.flags.filter(flag => flag.notifyOwner);
+    const what = escalated.length ? escalated.map(flag => withoutIds(firstLine(flag.reason)))
+      : entry.flags.map(flag => flagName(flag) + ".");
+    return h("li", { class: "flag-row" + (escalated.length ? " t-attn" : "") + (expanded ? " open" : ""), "data-flag": entry.key },
       h("div", { class: "flag-line" },
-        flagGlyph(entry.actor === "you", entry.actor === "nobody" && tones.nobody === "info"),
+        escalated.length ? glyph("attn", "needs you") : h("span", {}),
         h("div", { class: "flag-subject" }, heading.nodes),
-        h("div", { class: "flag-what" }, [...new Set(entry.flags.map(flagName))].map(text => h("span", { text: text + "." }))),
-        h("span", { class: "flag-next", text: NEXT[entry.actor] }),
+        h("div", { class: "flag-what" }, [...new Set(what)].map(text => h("span", { text }))),
+        h("span", { class: "flag-next", text: [...new Set(escalated.map(flag => firstLine(flag.recovery)))].join(" · ") }),
         ago(entry.firstSeen, now, { class: "flag-age", "data-age": "short", "aria-label": "First seen",
           title: entry.firstSeen == null ? null : localTime(entry.firstSeen) }),
         h("button", { type: "button", class: "ghost", "data-flag-toggle": entry.key, "data-focus": "flag:" + entry.key,
@@ -390,7 +376,7 @@
   }
 
   function captainRow(captain, titles, now, control) {
-    const health = captain.live ? "run" : captain.stale ? "attn" : "muted";
+    const health = captain.live ? "run" : "muted";
     const word = captain.live ? "live" : captain.stale ? "stale" : label(captain.state);
     const focus = (captain.focus || []).map(id => titles.get(id) || short(id));
     return h("li", { class: "row t-" + health + (captain.state === "ended" ? " captain-ended" : "") }, h("div", { class: "line" },
@@ -411,6 +397,6 @@
           : focus.length ? "focus: " + focus.join(", ") : "no focus") })));
   }
 
-  window.PhalanxOperatorRows = { flagIndex, flagsFor, reportLink, prCell, chips, captainReference,
+  window.PhalanxOperatorRows = { flagIndex, flagsFor, reportLink, prCell, captainReference,
     itemCaptain, itemRow, closedRows, pager, section, list, flagGroup, flagKey, flagRows, captainRow };
 })();

@@ -4,8 +4,10 @@ import hashlib
 import json
 import re
 
+from .api_client import quote_segment
 from .flaky import FLAG_PREFIX, quarantine_flags
 
+OWNER_ACTION = "owner_action"
 _REMEDY = re.compile(r"\bflag-remedy:[0-9a-f]{24}\b")
 _CREATOR_REFUSAL = re.compile(
     r"only (?:the (?:native )?creator (?:can|may) archive|archive sessions (?:you|it) (?:created|currently coordinate))"
@@ -35,9 +37,27 @@ def _reference(flag):
     return f"flag-remedy:{digest}"
 
 
+def review_flag(api, item_id, execution_id, kind, outcome, captain_id=None):
+    """Record what a Captain or the owner concluded about a past merge, which closes its flag."""
+    body = {"kind": kind, "outcome": outcome, "captain_id": captain_id}
+    digest = hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()[:24]
+    return api(f"/v1/items/{quote_segment(item_id)}/executions/{quote_segment(execution_id)}/flag-review",
+               body=body, key=f"flag-review-{execution_id}-{digest}")
+
+
+def escalate(api, item_id, execution_id, *, reason=None, action=None, clear=False):
+    """Put one problem a Captain can't settle in the owner's Needs you list, or remove it once settled."""
+    if clear == bool(reason and reason.strip() and action and action.strip()) or (clear and (reason or action)):
+        raise ValueError("Use --clear alone or provide --reason and --action")
+    key = {"kind": OWNER_ACTION, "item_id": item_id, "execution_id": execution_id}
+    if clear:
+        return api("/v1/flags/clear", body=key)
+    return api("/v1/flags", method="PUT", body={**key, "reason": reason, "recovery": action, "notify_owner": True})
+
+
 def owner_cleanup_flag(flag):
     session = flag.get("session_id")
-    if flag["source"] != "server" or flag["kind"] != "orphan_session" or not session or flag.get("retained"):
+    if flag["source"] != "server" or flag["kind"] != "orphan_session" or not session:
         return False
     prefix = f"Session {session} archive refused: "
     return flag["reason"].startswith(prefix) and bool(_CREATOR_REFUSAL.search(flag["reason"][len(prefix):]))
@@ -52,13 +72,11 @@ def required_flag_actions(flags, items, captain_id):
     actions = []
     for flag in flags:
         reference = _reference(flag)
-        if reference in linked or owner_cleanup_flag(flag) or flag.get("retained"):
+        if reference in linked or owner_cleanup_flag(flag):
             continue
         kind = flag["kind"]
         if kind == "host_merge_authorization":
             continue  # Only the owner can act, and Needs you already asks once.
-        if kind in {"deployed", "deployment_pending"}:
-            continue
         if kind.startswith(FLAG_PREFIX):
             instruction = "Run `phx shift prompt flaky-tests`; file or verify one open quarantine item via `phx shift prompt intake`."
         elif kind.startswith("checks_refresh_failed_"):
@@ -76,7 +94,10 @@ def required_flag_actions(flags, items, captain_id):
             if flag.get("session_id"):
                 instruction += (" Start with `phx shift archive-status --session <flag.session_id> --by <your native session ID>`; "
                                 "record cleanup or verified predecessor retention with `phx shift archive-result`.")
-        elif kind == "deployment_failed":
+        elif kind == OWNER_ACTION:
+            instruction = ("Escalated to the owner. Check whether they have acted; once it is settled, run "
+                           "`phx shift escalate` with the same subject and `--clear`.")
+        elif kind in {"deployment_failed", "deployment_missing"}:
             instruction = ("Inspect the named check on the named merge commit. Rerun it only for an infrastructure "
                            "failure; otherwise admit a fix or revert now via `phx shift prompt intake`.")
         else:
