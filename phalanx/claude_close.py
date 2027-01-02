@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 from random import shuffle
+import re
 import signal
 import subprocess
 import sys
@@ -32,6 +33,9 @@ _LIST_WINDOWS = (
     "$ErrorActionPreference='Stop'; [Console]::OutputEncoding=[Text.Encoding]::UTF8; "
     "ConvertTo-Json -Compress @(Get-CimInstance Win32_Process | ForEach-Object "
     "{,@([int64]$_.ProcessId,[int64]$_.ParentProcessId,[string]$_.CommandLine)})")
+
+# These can outlive the client whose command they carry.
+_WINDOWS_HOST = re.compile(r'(?:"[^"]*[\\/]|[^"\s]*[\\/]|"?)(?:cmd|wt|windowsterminal)(?:\.exe)?(?:"|\s|$)', re.IGNORECASE)
 
 
 class KeepOpen(Exception):
@@ -64,6 +68,14 @@ def processes():
     if result.returncode or os.getpid() not in found:
         raise ShiftError("Cannot list this host's processes completely")
     return found
+
+
+def client_process(session_id):
+    """Return the process ID of the open client started for this session, or None if there is none."""
+    named = {pid: parent for pid, (parent, command) in processes().items()
+             if session_id in command and not _WINDOWS_HOST.match(command)}
+    # A launcher above the client can name the session too.
+    return max(named.keys() - named.values(), default=None)
 
 
 def _clients(session_id):

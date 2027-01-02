@@ -583,6 +583,47 @@ func TestProblemsReachTheOwnerOnlyWithoutALiveCaptain(t *testing.T) {
 	}
 }
 
+func TestStartupPromptLastsOnlyWhileItsWriterIsUnconfirmed(t *testing.T) {
+	app, db := writerStore(t, 2, 1)
+	ctx := context.Background()
+	if _, err := app.RaiseFlag(ctx, contract.Flag{FlagKey: contract.FlagKey{Kind: writerStartupPrompt, ItemID: "up",
+		ExecutionID: "execution"}, Reason: "Waiting", Recovery: "Answer", NotifyOwner: true}); err != nil {
+		t.Fatal(err)
+	}
+	shown := func() (found bool) {
+		t.Helper()
+		if err := app.Store.Read(ctx, func(tx storage.Tx) error {
+			flags, err := executionFlags(tx, time.Now(), "", nil)
+			for _, flag := range flags {
+				found = found || flag.Kind == writerStartupPrompt && flag.NotifyOwner
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return found
+	}
+	if shown() {
+		t.Fatal("shown without a writer")
+	}
+	stamp := timestamp(time.Now())
+	if _, err := db.Exec(`INSERT INTO writers(id,execution_id,item_id,captain_id,runtime,nonce,token_digest,state,created_at)
+		VALUES ('starting','execution','up','captain','claude-code','startup-nonce-0001','startup-digest','launching',?)`, stamp); err != nil {
+		t.Fatal(err)
+	}
+	if !shown() {
+		t.Fatal("hidden while the writer is unconfirmed")
+	}
+	for _, change := range []string{"confirmed_at", "confirmed_at=NULL,ended_at"} {
+		if _, err := db.Exec("UPDATE writers SET "+change+"=? WHERE id='starting'", stamp); err != nil {
+			t.Fatal(err)
+		}
+		if shown() {
+			t.Errorf("still shown after %s was set", change)
+		}
+	}
+}
+
 func TestEscalationNeedsALiveCaptainAndRecordsWhoEscalated(t *testing.T) {
 	app, db := writerStore(t, 2, 1)
 	ctx := context.Background()

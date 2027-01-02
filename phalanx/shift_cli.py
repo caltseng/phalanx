@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import re
+from time import time
 
 from . import claude_captain, claude_close, claude_code, claude_readiness, codex_threads, host_merge, publication, quota as quota_source, shift
 from .api_client import APIClient, quote_segment as _q
@@ -15,7 +16,7 @@ from .charter import ShiftError, delegated_intake, load_charter, load_config
 from .client_check import client_check, client_mismatch
 from .codex_rpc import endpoint as codex_endpoint
 from .file_lock import wait_file_lock
-from .flag_actions import escalate, review_flag
+from .flag_actions import STARTUP_PROMPT, escalate, review_flag
 from .issue_scout_client import issue_imports
 from .json_utils import print_json
 from .maintenance import (
@@ -32,6 +33,9 @@ from .worktree_inventory import (
 PROMPTS = ("captain", "keeper", "worker", "report-probe", "issue-delivery",
            "intake", "forwarding", "hygiene", "cleanup", "context",
            "wake", "copilot-usage-query", "flaky-tests", "hosted-ci-diagnostics")
+
+# Writers normally record their first message within seconds of a terminal start.
+STARTUP_SECONDS = 120
 
 
 def _writer_route(args, suffix=""):
@@ -545,6 +549,39 @@ def _refused_app_start(api, captain, launch, reason):
                     "starts the owner can set claude_code_launch to app-or-terminal."}
 
 
+def _startup_flag(api, launch, **problem):
+    """Tell the owner once that this writer waits at a startup question, or clear that without a problem."""
+    key = {"kind": STARTUP_PROMPT, "item_id": launch["item_id"], "execution_id": launch["execution_id"]}
+    if problem:
+        api("/v1/flags", method="PUT", body={**key, **problem, "notify_owner": True})
+    else:
+        api("/v1/flags/clear", body=key)
+
+
+def _overdue_start(api, launch, plan, staged):
+    """Explain a terminal start that has recorded nothing for too long. Never answers or closes anything."""
+    requested = staged.stat().st_mtime
+    if time() - requested < STARTUP_SECONDS:
+        return {}
+    try:
+        pid = claude_close.client_process(plan["session_id"])
+    except ShiftError as error:
+        return {"reason": f"The writer has not started, and its process could not be checked: {error}"}
+    if pid is None:
+        _startup_flag(api, launch)
+        return {"reason": "The writer has not started and no process for its session is running, so it closed or never "
+                          "opened. Check any window left open at cwd for an error before using --restart."}
+    opened = datetime.fromtimestamp(requested, UTC).strftime("%Y-%m-%d %H:%M UTC")
+    reason = ("Claude Code is open but has not started its work. It is probably waiting at a startup question "
+              "in its window.")
+    window = (f"the Claude Code terminal window for {launch.get('session_name') or launch['item_id']}, "
+              f"requested {opened} in {plan['worktree']} (process {pid})")
+    _startup_flag(api, launch, reason=reason, recovery=f"Answer the question in {window}.")
+    return {"reason": reason, "window": window,
+            "next": "The owner was told in Needs you which window to answer. Never answer it or use --restart while "
+                    "it is open. Rerun on each wake until the writer is confirmed."}
+
+
 def _claude_writer_command(api, config, args):
     _require_claude_code(config)
     mode = config.get("claude_code_launch", "terminal")
@@ -565,6 +602,7 @@ def _claude_writer_command(api, config, args):
                              f"{args.app_session}; inspect both before confirming")
         result = {"status": "confirmed", "session_id": session_id,
                   "writer": _confirm_writer(api, args.captain, launch, session_id, link)}
+        _startup_flag(api, launch)
         if args.app_session:
             result["app_session_id"] = args.app_session
         return result
@@ -577,14 +615,17 @@ def _claude_writer_command(api, config, args):
         if claude_code.carries(fallback, plan["nonce"]):
             return {"status": "pending", "session_id": session_id, "cwd": worktree,
                     "reason": "The terminal fallback was already started. Rerun without --refused once that "
-                              "terminal records its first message."}
+                              "terminal records its first message.",
+                    **_overdue_start(api, launch, plan, staged)}
     elif in_app:
         if (marked or args.app_session) and not args.restart:
             reason = ("A start was already requested or reported, and no transcript at cwd carries this writer nonce yet. Look "
                       "for a session at cwd in list_sessions, including archived ones, and in any fallback "
                       "terminal. If one exists, open it and rerun this command. Use --restart only after "
                       "verifying that none exists and no start_session call is in flight.")
-            return {"status": "pending", "cwd": worktree, "reason": reason}
+            in_fallback = marked and claude_code.carries(fallback, plan["nonce"])
+            return {"status": "pending", "cwd": worktree, "reason": reason,
+                    **(_overdue_start(api, launch, plan, staged) if in_fallback else {})}
         claude_code.stage_kickoff(worktree, launch["kickoff"])
         fallback.unlink(missing_ok=True)
         return {"status": "not_started", "cwd": worktree, "start_session": plan["start_session"],
@@ -601,7 +642,9 @@ def _claude_writer_command(api, config, args):
     if marked and not args.restart and args.refused is None:
         return {"status": "pending", "session_id": session_id, "cwd": worktree, "argv": plan["argv"],
                 "next": "The kickoff was already staged for a start. Rerun once the visible session "
-                        "records its first message; use --restart only after verifying it never ran."}
+                        "records its first message; use --restart only after verifying it never ran.",
+                **_overdue_start(api, launch, plan, staged)}
+    _startup_flag(api, launch)  # An earlier start's window no longer matters.
     staged = claude_code.stage_kickoff(worktree, launch["kickoff"])
     if args.refused is not None:
         fallback.write_text(plan["nonce"], encoding="utf-8")
