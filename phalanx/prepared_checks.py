@@ -19,6 +19,7 @@ from .charter import ShiftError
 from .file_lock import try_file_lock
 from .git import run_git
 from .json_utils import write_json
+from .tool_path import find_tool, tool_environment
 from .workspaces import WorkspaceError, WorkspaceManager, git
 
 
@@ -53,14 +54,15 @@ WINDOWS_BROWSER_EXECUTABLES = {
 
 
 def _node_tool(name, directory):
-    return shutil.which(str(directory / name) if directory is not None else name)
+    return find_tool(str(directory / name) if directory is not None else name)
 
 
 def _npm_command(directory=None) -> list[str]:
     npm = _node_tool("npm.cmd" if os.name == "nt" else "npm", directory)
     node = _node_tool("node.exe" if os.name == "nt" else "node", directory)
     if not npm or not node:
-        raise ShiftError(f"Node.js and npm are required on the Captain's PATH or in {NODE_RUNTIME}")
+        raise ShiftError(f"Node.js and npm are required on the Captain's PATH or in {NODE_RUNTIME}; "
+                         "relative and writer-writable directories are ignored")
     cli = Path(npm).resolve()
     if os.name == "nt":
         cli = cli.parent / "node_modules" / "npm" / "bin" / "npm-cli.js"
@@ -81,7 +83,7 @@ def _npm_command(directory=None) -> list[str]:
 
 
 def _installer_environment():
-    return {key: value for key, value in os.environ.items()
+    return {key: value for key, value in tool_environment().items()
             if not key.upper().startswith("PHALANX_") and key.upper() != "NODE_OPTIONS"}
 
 
@@ -121,7 +123,8 @@ def _require_no_root_hooks(manifest):
 def _node_runtime(directory=None):
     node = _node_tool("node.exe" if os.name == "nt" else "node", directory)
     if not node:
-        raise ShiftError("Node.js is required to select a reviewed npm prebuild")
+        raise ShiftError("Node.js is required to select a reviewed npm prebuild; "
+                         "relative and writer-writable directories are ignored")
     try:
         runtime = subprocess.check_output(
             [node, "-p", "[process.platform,process.arch,process.versions.modules].join('-')"],

@@ -130,6 +130,7 @@ The reconciler reads `reconciler.json` from muster discovery or an explicit `--c
 | `reconciler_id` | Stable reconciler identity across restarts; scopes its heartbeat and flags. |
 | `repositories` | Registered repository ID to `checkout` and `base_branch`. An optional `post_merge_check` names the repository's [post-merge CI/deployment check](direct-sessions.md#github-reconciliation). |
 | `validation_policy` | Absolute path, outside every checkout, of the [validation policy](validation-policy.md). The reconciler runs local checks and observes required GitHub checks from this policy. Local failures are flags, not a gate. |
+| `worktrees` | Optional writer worktrees folder, [never searched for tools](host-tools.md#reconciler-worktrees). |
 | `notify_command` | Command, such as `["python", "notify.py"]`, receiving each owner-notify flag once as JSON on stdin. It runs without Phalanx tokens and has 30 seconds. Failed flags don't block others; they're printed and retried. |
 
 Keep the reconciler scratch directory outside mapped checkouts and private to its account.
@@ -138,13 +139,11 @@ session launching. Writer concurrency is a persisted dispatch setting, not a cha
 reconciler key; see [settings and dispatch gates](../SPEC.md#settings-and-dispatch-gates).
 The reconciler runs local checks serially and never configures publication or merging.
 
-Each pass reloads and validates the `repositories` map. Operators add a verified
-checkout and `base_branch`; mappings apply next pass without restart. Unmapped executions
+Each pass reloads and validates the `repositories` map. Operators add verified
+mappings, which apply next pass without restart. Unmapped executions
 produce a bounded, deduplicated error naming the repo and config path; mapped repos continue.
 Missing, partial, ambiguous or invalid files keep the last valid map and report the config
-path for repair;
-fix and retry next pass. Other settings (API URL, identity, validation policy, notifier)
-require an operator-controlled safe restart.
+path; fix and retry next pass. Other settings require an operator-controlled safe restart.
 
 Writer credentials live only in the item's Git directory. Captains wake through their runtime
 scheduler, not a CLI process.

@@ -11,7 +11,8 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
 
-from phalanx import charter, claude_code, claude_readiness, github, publication, reconciler, tool_path
+from phalanx import (charter, claude_code, claude_readiness, client_check, codex_rpc, github, maintenance,
+                     prepared_checks, publication, reconciler, reconciler_status, tool_path)
 from phalanx.git import run_git
 
 SUFFIX = ".exe" if os.name == "nt" else ""
@@ -56,7 +57,7 @@ class ToolPathTest(unittest.TestCase):
             for name in (*tools, os.path.join(".", "gh"), str(self.worktree / "gh"), str(self.checkout / "git")):
                 with self.subTest(name=name):
                     self.assertIsNone(tool_path.find_tool(name))
-            self.assertNotIn("PATH", tool_path.tool_environment())
+            self.assertEqual(tool_path.tool_environment()["PATH"], tool_path._NO_TOOLS)
             with mock.patch("phalanx.publication.subprocess.run") as run:
                 with self.assertRaisesRegex(publication.PublicationBlocked, "gh CLI was not found"):
                     publication.run_gh("api", "user")
@@ -69,6 +70,98 @@ class ToolPathTest(unittest.TestCase):
                 checks = claude_readiness.readiness(self.config)["checks"]
             self.assertEqual((checks["claude_cli"], checks["gh_cli"]), ("missing", "missing"))
             run.assert_not_called()
+
+    def test_codex_starts_only_from_a_trusted_directory(self):
+        for directory in (self.current, self.worktree, self.host):
+            self.plant(directory, "codex")
+        for command in (None, ["codex", "app-server"]):
+            with self.subTest(command=command), \
+                    mock.patch.object(codex_rpc.subprocess, "Popen", side_effect=OSError("recorded")) as popen:
+                with self.path(".", self.worktree), self.assertRaisesRegex(
+                        FileNotFoundError, "'codex' was not found on PATH.*set codex_app_server"):
+                    codex_rpc.AppServer(command, 5)
+                popen.assert_not_called()
+                with self.path(".", self.worktree, self.host), self.assertRaisesRegex(OSError, "recorded"):
+                    codex_rpc.AppServer(command, 5)
+                (executable, argument), options = popen.call_args.args[0], popen.call_args.kwargs
+                self.assertEqual((Path(executable).parent, argument), (self.host, "app-server"))
+                self.assertEqual(options["env"]["PATH"], str(self.host))
+
+    def test_node_tools_come_from_a_trusted_or_configured_directory(self):
+        node, npm = ("node.exe", "npm.cmd") if os.name == "nt" else ("node", "npm")
+        for directory in (self.current, self.worktree, self.host):
+            for name in (node, npm):
+                shutil.copy(sys.executable, directory / name)
+        for directory in (None, self.worktree):
+            with self.subTest(directory=directory), self.path(".", self.worktree), \
+                    mock.patch.object(prepared_checks.subprocess, "check_output") as run:
+                with self.assertRaisesRegex(charter.ShiftError, "Node.js and npm are required.*are ignored"):
+                    prepared_checks._npm_command(directory)
+                with self.assertRaisesRegex(charter.ShiftError, "Node.js is required.*are ignored"):
+                    prepared_checks._node_runtime(directory)
+                run.assert_not_called()
+        for directory, path in ((None, self.host), (self.host, self.current)):
+            with self.subTest(directory=directory), self.path(".", self.worktree, path), \
+                    mock.patch.object(prepared_checks.subprocess, "check_output", return_value=b"linux-x64-137") as run:
+                self.assertEqual(prepared_checks._node_runtime(directory), "linux-x64-137")
+                self.assertEqual(Path(run.call_args.args[0][0]).parent, self.host)
+                self.assertEqual(run.call_args.kwargs["env"]["PATH"], str(path))
+
+    @unittest.skipIf(os.name == "nt", "the test below covers cmd")
+    def test_shells_find_nothing_when_no_directory_is_trusted(self):
+        planted = self.worktree / "probe-client"
+        planted.write_text("#!/bin/sh\necho planted\n", encoding="utf-8")
+        planted.chmod(0o755)
+        with self.path(".", self.worktree):
+            environment = tool_path.tool_environment()
+        for shell in filter(os.path.exists, ("/bin/sh", "/bin/bash", "/bin/dash", "/bin/zsh")):
+            with self.subTest(shell=shell):
+                result = subprocess.run([shell, "-c", "probe-client"], cwd=self.worktree, env=environment,
+                                        capture_output=True, text=True)
+                self.assertEqual((result.returncode, result.stdout), (127, ""))
+
+    def test_work_command_probe_ignores_planted_programs_and_names_a_missing_one(self):
+        name = "probe-client"
+        active = client_check.active_client()
+        for directory, client in ((self.worktree.parent, "planted"), (self.worktree, "planted"), (self.host, active)):
+            report = json.dumps({"phalanx": client, **client_check.kickoff_references()})
+            script = directory / (name + (".cmd" if os.name == "nt" else ""))
+            script.write_text(f"@echo {report}\n" if os.name == "nt" else f"#!/bin/sh\necho '{report}'\n",
+                              encoding="utf-8")
+            script.chmod(0o755)
+        config = {"work_command": name, "worktrees": str(self.worktree.parent)}
+        self.addCleanup(client_check._probe.cache_clear)
+        for entries, ok in (((".", self.worktree, self.host), True), ((".", self.worktree), False)):
+            client_check._probe.cache_clear()
+            with self.subTest(ok=ok), self.path(*entries):
+                result = client_check.client_check(config)
+                self.assertEqual(result["ok"], ok, result)
+        self.assertIn("cannot start: 'probe-client' was not found on PATH", result["reason"])
+        # A launcher that ran keeps its own error, even where the lookup would refuse it.
+        failing = self.worktree / ("failing.cmd" if os.name == "nt" else "failing")
+        failing.write_text("@echo stale client crash>&2\n@exit /b 1\n" if os.name == "nt"
+                           else "#!/bin/sh\necho stale client crash >&2\nexit 1\n", encoding="utf-8")
+        failing.chmod(0o755)
+        for command in (f'"{failing}"', f'cd . && "{failing}"'):
+            with self.subTest(command=command), self.path(self.host):
+                result = client_check.client_check({"work_command": command})
+                self.assertIn("failed (exit 1: stale client crash)", result["reason"])
+
+    @unittest.skipUnless(os.name == "nt", "scheduled tasks are Windows only")
+    def test_windows_powershell_comes_from_a_trusted_directory(self):
+        self.plant(self.current, "powershell")
+        self.plant(self.host, "powershell")
+        completed = subprocess.CompletedProcess([], 0, "0\n", "")
+        for start, module in ((lambda: reconciler_status.windows_task_result("Reconciler"), reconciler_status),
+                              (lambda: maintenance._command(["powershell.exe"]), maintenance)):
+            with self.subTest(module=module.__name__), \
+                    mock.patch.object(module.subprocess, "run", return_value=completed) as run:
+                with self.path("."), self.assertRaisesRegex(OSError, "'powershell.exe' was not found on PATH"):
+                    start()
+                run.assert_not_called()
+                with self.path(".", self.host):
+                    start()
+                self.assertEqual(Path(run.call_args.args[0][0]).parent, self.host)
 
     def test_linked_worktree_is_not_trusted_without_configuration(self):
         linked = self.root / "elsewhere" / "item"
