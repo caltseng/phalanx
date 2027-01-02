@@ -95,6 +95,8 @@ type Tx interface {
 	IndependentReviewReceipt(executionID, prURL, head, reviewerType, reviewerID, source string) (*ReviewReceipt, error)
 	IndependentReviewChanged(executionID, prURL, head, start, end string, approved bool) (bool, error)
 	HistoryDetails(id string, version int64) (string, error)
+	// StopIntentDetails returns the latest event's details, skipping a host merge recorded after the stop.
+	StopIntentDetails(id string) (string, error)
 	InputWaitDetails(id string, version int64) (string, error)
 	CancellationEvents(after CancellationEvent, limit int) ([]CancellationEvent, error)
 	BackfillCancellation(event CancellationEvent, details string) error
@@ -179,11 +181,20 @@ type Tx interface {
 	LastCompletedScoutAt() (*string, error)
 	OpenScoutPass() (*ScoutPass, error)
 	ScoutPass(id string) (*ScoutPass, error)
-	ConfigureScout(enabled bool, cadence int64, author string, authorID int64, repositories, changedBy, now string, preservePass bool) error
+	ConfigureScout(enabled bool, cadence int64, author string, authorID int64, repositories, changedBy, now string, preservePass, resetCursors bool) error
 	ScoutSourceCounts(repositories string) (map[string]int64, error)
 	InsertScoutPass(id string, revision int64, now string) error
 	ExpiredScoutPage(id string) error
-	ClaimScoutPage(id, claimID, captainID, lease string) error
+	ClaimScoutPage(id string, page int64, claimID, captainID, lease string) error
+	// ScoutCursor is nil until a repository's first page is recorded.
+	ScoutCursor(repositoryID string) (*ScoutCursor, error)
+	SetScoutCursor(repositoryID, since string, page int64) error
+	// ScoutApproved lists owner-approved issues awaiting a fresh observation.
+	ScoutApproved(repositoryID string, limit int) ([]int64, error)
+	// ScoutUnlinked lists open, undeclined issues without a work item.
+	ScoutUnlinked(repositoryID string) ([]int64, error)
+	// ScoutIntakeItems maps the given intake keys (a JSON list) to their existing items.
+	ScoutIntakeItems(keys, repositoryID string) (map[string]string, error)
 	ScoutSource(repositoryID string, number int64) (*ScoutSource, error)
 	ScoutIntakeItem(key, repositoryID string) (*string, error)
 	HistoricalIssueItems(repositoryID, url string) ([]HistoricalIssueItem, error)
@@ -222,6 +233,17 @@ type Tx interface {
 	EndWriter(writerID, now, reason string) error
 	HistoryEventDetails(executionID string, version int64, event string) (*string, error)
 	LatestUsage(writerID string) (*LatestUsage, error)
+	MergeAuthorization(id string) (*MergeAuthorization, error)
+	// ActiveMergeAuthorization returns the owner's permission for one scope, unless withdrawn.
+	ActiveMergeAuthorization(scope, subject string) (*MergeAuthorization, error)
+	MergeAuthorizations(limit int) ([]MergeAuthorization, error)
+	InsertMergeAuthorization(row MergeAuthorization) error
+	WithdrawMergeAuthorization(id, by, now string) error
+	MergeRequest(id string) (*MergeRequest, error)
+	LatestMergeRequest(executionID string) (*MergeRequest, error)
+	OpenMergeRequests(executionID string) ([]MergeRequest, error)
+	InsertMergeRequest(row MergeRequest) error
+	UpdateMergeRequest(row MergeRequest) error
 	// DispatchSettings omits scoped pauses whose resume time is at or before now.
 	DispatchSettings(now string) (DispatchSettings, error)
 	// DispatchPauses returns only the scoped pauses still active at now.

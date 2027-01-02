@@ -434,3 +434,82 @@ func TestRuntimePoolLocksSnapshotsAndCommitRecovery(t *testing.T) {
 		}
 	})
 }
+
+func TestHostMergeRecords(t *testing.T) {
+	db, dsn := fixture(t)
+	initialize(t, db)
+	ctx := context.Background()
+	store, err := Open(ctx, dsn, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { store.Close() })
+	grant := storage.MergeAuthorization{ID: "grant", Scope: "runtime", Subject: "codex", GrantedBy: "owner", GrantedAt: queryTime}
+	request := storage.MergeRequest{ID: "merge", ExecutionID: "execution", ItemID: "item", PRURL: "https://github.com/example/repo/pull/1",
+		Head: "head", Status: "requested", RequestedAt: queryTime, UpdatedAt: queryTime}
+	if err := store.Write(ctx, func(tx storage.Tx) error {
+		if err := seedQueries(tx); err != nil {
+			return err
+		}
+		if err := tx.InsertMergeAuthorization(grant); err != nil {
+			return err
+		}
+		return tx.InsertMergeRequest(request)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Write(ctx, func(tx storage.Tx) error {
+		active, err := tx.ActiveMergeAuthorization("runtime", "codex")
+		if err != nil || active == nil || *active != grant {
+			t.Fatal("active authorization", active, err)
+		}
+		open, err := tx.OpenMergeRequests("")
+		if err != nil || len(open) != 1 || open[0] != request {
+			t.Fatal("open requests", open, err)
+		}
+		request.Status, request.AuthorizationID, request.CaptainID = "started", ptr("grant"), ptr("captain")
+		if err := tx.UpdateMergeRequest(request); err != nil {
+			return err
+		}
+		latest, err := tx.LatestMergeRequest("execution")
+		if err != nil || latest == nil || latest.Status != "started" || *latest.AuthorizationID != "grant" {
+			t.Fatal("latest request", latest, err)
+		}
+		if open, err = tx.OpenMergeRequests("execution"); err != nil || len(open) != 1 {
+			t.Fatal("started request", open, err)
+		}
+		if stored, err := tx.MergeRequest("merge"); err != nil || stored == nil || *stored.CaptainID != "captain" {
+			t.Fatal("stored request", stored, err)
+		}
+		if err := tx.WithdrawMergeAuthorization("grant", "owner", queryTime); err != nil {
+			return err
+		}
+		if active, err = tx.ActiveMergeAuthorization("runtime", "codex"); err != nil || active != nil {
+			t.Fatal("withdrawn authorization is still active", active, err)
+		}
+		all, err := tx.MergeAuthorizations(10)
+		if err != nil || len(all) != 1 || *all[0].WithdrawnBy != "owner" {
+			t.Fatal("authorization history", all, err)
+		}
+		execution, err := tx.Execution("item", "execution")
+		if err != nil {
+			return err
+		}
+		if err := tx.AppendAuditEvent(execution, "stop_probe", `{"reason":"stop"}`, queryTime); err != nil {
+			return err
+		}
+		if execution, err = tx.Execution("item", "execution"); err != nil {
+			return err
+		}
+		if err := tx.AppendAuditEvent(execution, "host_merge", `{"head":"head"}`, queryTime); err != nil {
+			return err
+		}
+		details, err := tx.StopIntentDetails("execution")
+		if err != nil || !strings.Contains(details, "stop") {
+			t.Fatal("stop intent", details, err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}

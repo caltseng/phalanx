@@ -983,7 +983,8 @@ class PostgresHTTPDeliveryTest(PostgresHTTPFixture, unittest.TestCase):
                 "page": old_claim["page"], "verified_login": "configured-owner", "verified_id": 42,
                 "issues": [{"number": 1, "author_login": "configured-owner", "author_id": 42,
                             "state": "open", "title": "Synthetic issue", "body": "Fixture",
-                            "updated_at": "2026-01-01T00:00:00Z"}], "has_more": False}
+                            "updated_at": "2026-01-01T00:00:00Z"}], "has_more": False,
+                "last_updated_at": "2026-01-01T00:00:00Z"}
         scout_route = f"/v1/issue-scout/passes/{current['id']}/page"
         self.assertEqual(self.wire(0, scout_route, page, token=RUNNER)[0], 409)
         pages = self.race(scout_route, [{**page, "claim_id": current["claim_id"]}] * 2,

@@ -217,6 +217,13 @@
       items: pageRows(result.items, limit).map(item), nextCursor: nextCursor(result.next_cursor)
     });
 
+    async function mergeWrite(path, body) {
+      const response = await transport.write(path, { method: "POST", body: JSON.stringify(body) });
+      if (response.ok) return response.json();
+      const detail = (await response.json().catch(() => null))?.detail;
+      throw new Error(typeof detail === "string" ? detail : "The server returned HTTP " + response.status + ".");
+    }
+
     const source = {
       owner: signal => read("/v1/owner/status", signal),
       async overview({ signal }) {
@@ -280,6 +287,12 @@
         }
         throw error;
       },
+      // Only an authenticated owner may allow a merge; a local board without a token cannot.
+      ...(token || options?.session ? {
+        mergeAuthorizations: signal => read("/v1/merge-authorizations", signal),
+        authorizeMerge: scope => mergeWrite("/v1/merge-authorizations", scope),
+        withdrawMerge: id => mergeWrite("/v1/merge-authorizations/withdraw", { id })
+      } : {}),
       boardAccess: signal => read(EXECUTIONS + "?limit=1", signal),
       scoutSettings: signal => read("/v1/issue-scout", signal),
       async saveScoutSettings(settings, cadence) {
@@ -469,6 +482,63 @@
     while (list.children.length > rows.length) list.lastElementChild.remove();
   }
 
+  // Standing and per-PR permissions for the host to merge, each with who granted it.
+  function hostMerges(source, panel) {
+    const box = document.querySelector("#operator-merges");
+    if (!source.authorizeMerge) return undefined;
+    const list = document.querySelector("#operator-merge-list");
+    const scopeForm = document.querySelector("#operator-merge-form");
+    const scope = document.querySelector("#operator-merge-scope");
+    const subject = document.querySelector("#operator-merge-subject");
+    const message = document.querySelector("#operator-merge-status");
+    const listening = new AbortController();
+    const names = { pull_request: "PR", repository: "Repository", runtime: "Runtime" };
+    async function load() {
+      try {
+        const { authorizations } = await source.mergeAuthorizations(readSignal(listening.signal));
+        const active = authorizations.filter(row => !row.withdrawn_at);
+        list.replaceChildren(...(active.length ? active.map(row => {
+          const text = names[row.scope] + " " + row.subject;
+          const button = h("button", { type: "button", text: "Withdraw", "aria-label": "Withdraw " + text });
+          button.addEventListener("click", () => run(button, () => source.withdrawMerge(row.id), "Withdrawn: " + text));
+          return h("li", {}, text + " · allowed by " + row.granted_by + " on " + row.granted_at.slice(0, 10) + " ", button);
+        }) : [h("li", { text: "Nothing is allowed. The host merges no PRs." })]));
+      } catch (error) {
+        if (!listening.signal.aborted) message.textContent = "Could not load host merges. " + error.message;
+      }
+    }
+    async function run(button, task, done) {
+      button.disabled = true;
+      message.textContent = "Saving...";
+      try {
+        await task();
+        message.textContent = done + ".";
+      } catch (error) {
+        message.textContent = "Could not confirm the change. " + error.message;
+      }
+      button.disabled = false;
+      await load();
+    }
+    box.hidden = false;
+    panel.addEventListener("toggle", () => { if (panel.open) load(); }, { signal: listening.signal });
+    scopeForm.addEventListener("submit", event => {
+      event.preventDefault();
+      const value = subject.value.trim();
+      if (!value) return;
+      run(scopeForm.querySelector("button"), async () => {
+        await source.authorizeMerge({ [scope.value]: value });
+        subject.value = "";
+      }, "Allowed: " + value);
+    }, { signal: listening.signal });
+    if (panel.open) load();
+    return () => {
+      listening.abort();
+      box.hidden = true;
+      list.replaceChildren();
+      subject.value = message.textContent = "";
+    };
+  }
+
   function settings(source) {
     const panel = document.querySelector("#operator-settings");
     const home = panel.parentElement;
@@ -543,8 +613,10 @@
         return configured;
       }
     })];
+    const clearMerges = hostMerges(source, panel);
     source.concurrencyControl = panel;
     return () => {
+      clearMerges?.();
       for (const clear of panels) clear();
       panel.hidden = true;
       updateList(capacity, [capacityPlaceholder]);

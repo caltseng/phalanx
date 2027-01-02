@@ -134,10 +134,11 @@
       runtimeIcon(captain?.runtime || item.writer?.runtime));
   }
 
-  function needsLabel(item) {
+  function needsLabel(item, flags) {
     if (item.status === "waiting_for_input") return "Review and reply";
     if (item.finalizationStalled) return "Review stalled finalization";
     if (item.status === "failed") return "Review failure";
+    if (flags.some(flag => flag.kind === "host_merge_authorization")) return "Allow host merge";
     return "Review alert";
   }
 
@@ -163,7 +164,7 @@
     const actionId = "action-" + item.id;
     if (needsAction) title.setAttribute("aria-describedby", actionId);
     const reason = !closed && !needsAction && reasonCell(item, flags);
-    const cells = needsAction ? [h("span", { class: "owner-action", id: actionId, text: needsLabel(item) })] : closed ? [
+    const cells = needsAction ? [h("span", { class: "owner-action", id: actionId, text: needsLabel(item, flags) })] : closed ? [
       h("span", { class: "stage", title: prStatus ? stateText : null, text: cancellationSummary ? "" : prStatus || stateText }),
       h("span", { class: "age" }, h("span", { class: "closed-prefix", text: timingLabel + " " }),
         ago(item.closedAt, now, { "aria-label": awaiting ? "Handed off" : "Closed" })),

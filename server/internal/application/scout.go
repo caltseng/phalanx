@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"regexp"
 	"slices"
@@ -20,6 +21,13 @@ import (
 )
 
 const scoutClaimLease = 10 * time.Minute
+
+// scoutOverlap re-reads updates just before a pass, covering GitHub replication lag and clock skew.
+const scoutOverlap = 5 * time.Minute
+
+// scoutPageBatch bounds the issues recorded in one transaction. Importing one issue takes
+// about 17 statements, and PostgreSQL ends a transaction after six seconds.
+const scoutPageBatch = 20
 
 func scoutSettings(tx storage.Tx) (storage.ScoutConfiguration, []string, error) {
 	row, err := tx.ScoutConfiguration()
@@ -284,13 +292,14 @@ func (a *App) ConfigureScout(ctx context.Context, request contract.ScoutSettings
 		if stored == "[]" {
 			stored = "null"
 		}
-		preservePass := current.Enabled == request.Enabled && sameText(current.AuthorLogin, &request.AuthorLogin) &&
+		sameScope := sameText(current.AuthorLogin, &request.AuthorLogin) &&
 			current.AuthorID != nil && *current.AuthorID == authorID && stored == text
+		preservePass := current.Enabled == request.Enabled && sameScope
 		changedBy := request.Actor
 		if changedBy == "" {
 			changedBy = "owner"
 		}
-		if err := tx.ConfigureScout(request.Enabled, request.CadenceMinutes, request.AuthorLogin, authorID, text, changedBy, timestamp(a.Clock()), preservePass); err != nil {
+		if err := tx.ConfigureScout(request.Enabled, request.CadenceMinutes, request.AuthorLogin, authorID, text, changedBy, timestamp(a.Clock()), preservePass, !sameScope); err != nil {
 			return err
 		}
 		view, err := scoutStatus(tx, a.Clock().UTC())
@@ -546,11 +555,27 @@ func (a *App) claimScout(ctx context.Context, request contract.ScoutClaim, conti
 				return err
 			}
 		}
+		repositoryID := repositories[index]
+		// Page numbers only count within a cursor, so the cursor's own page replaces the pass's:
+		// an older server may have left one counted in another order.
+		cursor, err := tx.ScoutCursor(repositoryID)
+		if err != nil {
+			return err
+		}
+		var since *string
+		page = 1
+		if cursor != nil {
+			since, page = &cursor.Since, cursor.Page
+		}
+		approved, err := tx.ScoutApproved(repositoryID, contract.ScoutApprovedLimit)
+		if err != nil {
+			return err
+		}
 		claimID, err := a.ID()
 		if err != nil {
 			return err
 		}
-		if err := tx.ClaimScoutPage(row.ID, claimID, request.CaptainID, timestamp(now.Add(scoutClaimLease))); err != nil {
+		if err := tx.ClaimScoutPage(row.ID, page, claimID, request.CaptainID, timestamp(now.Add(scoutClaimLease))); err != nil {
 			return err
 		}
 		row, err = tx.ScoutPass(row.ID)
@@ -560,16 +585,17 @@ func (a *App) claimScout(ctx context.Context, request contract.ScoutClaim, conti
 		if row == nil || row.RepositoryIndex < 0 || row.RepositoryIndex >= int64(len(repositories)) {
 			return errors.New("Scout cursor is outside configured repositories")
 		}
-		repositoryID := repositories[row.RepositoryIndex]
 		repository, err := tx.Repository(repositoryID)
 		if err != nil {
 			return err
 		}
 		claim = struct {
 			*storage.ScoutPass
-			RepositoryID string `json:"repository_id"`
-			Remote       string `json:"remote"`
-		}{row, repositoryID, repository.Remote}
+			RepositoryID string  `json:"repository_id"`
+			Remote       string  `json:"remote"`
+			Since        *string `json:"since"`
+			Approved     []int64 `json:"approved"`
+		}{row, repositoryID, repository.Remote, since, approved}
 		now = a.Clock().UTC()
 		return nil
 	})
@@ -635,6 +661,22 @@ func githubIssueKey(repositoryID, repository, number string) string {
 	return "github-issue:" + contract.Digest(repositoryID+":"+repository+":"+number)
 }
 
+// scoutItem finds the work item an issue already belongs to.
+func scoutItem(tx storage.Tx, repositoryID, repository string, number int64, previous *storage.ScoutSource) (*string, error) {
+	if previous != nil && previous.ItemID != nil {
+		return previous.ItemID, nil
+	}
+	text := strconv.FormatInt(number, 10)
+	id, err := tx.ScoutIntakeItem(githubIssueKey(repositoryID, repository, text), repositoryID)
+	if err != nil || id != nil || previous != nil {
+		return id, err
+	}
+	return historicalScoutItem(tx, repositoryID, "https://github.com/"+repository+"/issues/"+text)
+}
+
+const scoutImportedReason = "Existing work retained; issue edits/closure never rerun an execution"
+const scoutResumeTrigger = "Changes on GitHub are reconciled by the next pass; reruns require explicit owner intake"
+
 func (a *App) observeScout(tx storage.Tx, repositoryID, repository string, issue contract.ScoutIssue,
 	configuration storage.ScoutConfiguration, captainID string) (string, error) {
 	url := "https://github.com/" + repository + "/issues/" + string(issue.Number)
@@ -655,23 +697,15 @@ func (a *App) observeScout(tx storage.Tx, repositoryID, repository string, issue
 	source := storage.ScoutSource{RepositoryID: repositoryID, Number: number, URL: url, AuthorLogin: issue.AuthorLogin,
 		Fingerprint: contract.Digest(material), IssueState: issue.State, ObservedBy: captainID}
 	if previous != nil {
-		source.ItemID, source.Decision, source.DecidedBy, source.DecidedAt = previous.ItemID, previous.Decision, previous.DecidedBy, previous.DecidedAt
+		source.Decision, source.DecidedBy, source.DecidedAt = previous.Decision, previous.DecidedBy, previous.DecidedAt
 	}
-	if source.ItemID == nil {
-		source.ItemID, err = tx.ScoutIntakeItem(key, repositoryID)
-		if err != nil {
-			return "", err
-		}
-	}
-	if source.ItemID == nil && previous == nil {
-		source.ItemID, err = historicalScoutItem(tx, repositoryID, url)
-		if err != nil {
-			return "", err
-		}
+	source.ItemID, err = scoutItem(tx, repositoryID, repository, number, previous)
+	if err != nil {
+		return "", err
 	}
 	switch {
 	case present(source.ItemID):
-		source.State, source.Reason = "imported", "Existing work retained; issue edits/closure never rerun an execution"
+		source.State, source.Reason = "imported", scoutImportedReason
 	case source.Decision != nil && *source.Decision == "declined":
 		source.State, source.Reason = "skipped", "Owner declined; no automatic reconsideration or rerun"
 	case issue.State != "open":
@@ -730,7 +764,7 @@ func (a *App) observeScout(tx storage.Tx, repositoryID, repository string, issue
 		}
 		source.AuthorID = &value
 	}
-	source.ResumeTrigger = "Next periodic pass reconciles metadata; reruns require explicit owner intake"
+	source.ResumeTrigger = scoutResumeTrigger
 	if source.State == "needs_owner" {
 		source.ResumeTrigger = "Owner approve/decline, then next Captain wake"
 	}
@@ -741,57 +775,242 @@ func (a *App) observeScout(tx storage.Tx, repositoryID, repository string, issue
 	return source.State, nil
 }
 
+// settleScout reconciles local changes that leave no GitHub update: approved issues
+// GitHub no longer serves and, on a repository's final page, later manual intake of an
+// issue awaiting import.
+func (a *App) settleScout(tx storage.Tx, repositoryID, repository, captainID string, unavailable []json.Number, final bool) error {
+	record := func(source *storage.ScoutSource) error {
+		source.ResumeTrigger, source.ObservedBy, source.ObservedAt = scoutResumeTrigger, captainID, timestamp(a.Clock())
+		return tx.RecordScoutSource(*source)
+	}
+	for _, value := range unavailable {
+		number, err := value.Int64()
+		if err != nil {
+			return err
+		}
+		source, err := tx.ScoutSource(repositoryID, number)
+		if err != nil {
+			return err
+		}
+		if source != nil && source.State == "approved" {
+			source.State, source.Reason = "skipped", "Approved issue is no longer available on GitHub"
+			if err := record(source); err != nil {
+				return err
+			}
+		}
+	}
+	if !final {
+		return nil
+	}
+	numbers, err := tx.ScoutUnlinked(repositoryID)
+	if err != nil || len(numbers) == 0 {
+		return err
+	}
+	keys := make([]string, len(numbers))
+	for i, number := range numbers {
+		keys[i] = githubIssueKey(repositoryID, repository, strconv.FormatInt(number, 10))
+	}
+	text, err := contract.Canonical(keys)
+	if err != nil {
+		return err
+	}
+	items, err := tx.ScoutIntakeItems(text, repositoryID)
+	if err != nil {
+		return err
+	}
+	for i, number := range numbers {
+		id, found := items[keys[i]]
+		if !found {
+			continue
+		}
+		source, err := tx.ScoutSource(repositoryID, number)
+		if err != nil {
+			return err
+		}
+		source.ItemID, source.State, source.Reason = &id, "imported", scoutImportedReason
+		if err := record(source); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// moveScoutCursor returns the repository index and page to claim next. Listings are ordered
+// by update time, so a full page moves the cursor to its last row instead of counting pages:
+// updates or deletions during a pass can't shift an unread issue past it. Page numbers
+// advance only while a whole page shares the cursor's own timestamp.
+func moveScoutCursor(tx storage.Tx, row *storage.ScoutPass, request contract.ScoutPage) (int64, int64, error) {
+	cursor, err := tx.ScoutCursor(request.RepositoryID)
+	if err != nil {
+		return 0, 0, err
+	}
+	if cursor == nil && row.Page != 1 || cursor != nil && row.Page != cursor.Page {
+		return 0, 0, &Conflict{"Scout page does not match its cursor; the next claim restarts from the cursor"}
+	}
+	if !request.HasMore {
+		started, err := time.Parse(time.RFC3339Nano, row.StartedAt)
+		if err != nil {
+			return 0, 0, fmt.Errorf("Invalid scout start time: %w", err)
+		}
+		return row.RepositoryIndex + 1, 1, tx.SetScoutCursor(request.RepositoryID, timestamp(started.Add(-scoutOverlap)), 1)
+	}
+	if request.LastUpdatedAt == nil {
+		return 0, 0, &Conflict{"A full scout page requires last_updated_at"}
+	}
+	next := timestamp(request.LastUpdatedAt.Time)
+	if cursor == nil || next > cursor.Since {
+		return row.RepositoryIndex, 1, tx.SetScoutCursor(request.RepositoryID, next, 1)
+	}
+	if row.Page == math.MaxInt64 {
+		return 0, 0, errors.New("Scout page exceeds SQLite integer range")
+	}
+	return row.RepositoryIndex, row.Page + 1, tx.SetScoutCursor(request.RepositoryID, cursor.Since, row.Page+1)
+}
+
+// ScoutCandidates returns the issues that could still be imported, so a claiming Captain
+// reads comments only for those.
+func (a *App) ScoutCandidates(ctx context.Context, passID string, request contract.ScoutCandidates) (any, error) {
+	numbers := []int64{}
+	err := a.Store.Read(ctx, func(tx storage.Tx) error {
+		_, explicit, err := scoutSettings(tx)
+		if err != nil {
+			return err
+		}
+		row, repositories, err := checkScoutPass(tx, passID, request.ClaimID, explicit, a.Clock().UTC())
+		if err != nil {
+			return err
+		}
+		if repositories[row.RepositoryIndex] != request.RepositoryID {
+			return &Conflict{"Scout cursor changed; reload the durable pass"}
+		}
+		name, err := scoutRepository(tx, request.RepositoryID)
+		if err != nil {
+			return err
+		}
+		for _, value := range request.Numbers {
+			number, err := value.Int64()
+			if err != nil {
+				return err
+			}
+			previous, err := tx.ScoutSource(request.RepositoryID, number)
+			if err != nil {
+				return err
+			}
+			if previous != nil && previous.Decision != nil && *previous.Decision == "declined" {
+				continue
+			}
+			item, err := scoutItem(tx, request.RepositoryID, name, number, previous)
+			if err != nil {
+				return err
+			}
+			if item == nil {
+				numbers = append(numbers, number)
+			}
+		}
+		return nil
+	})
+	return map[string]any{"numbers": numbers}, err
+}
+
+func scoutRepository(tx storage.Tx, repositoryID string) (string, error) {
+	repository, err := tx.Repository(repositoryID)
+	if err != nil {
+		return "", err
+	}
+	name := githubRepository(repository.Remote)
+	if name == nil {
+		return "", errors.New("Stored scout repository is not a GitHub repository")
+	}
+	return strings.ToLower(*name), nil
+}
+
+// scoutIssues records issues for a live claim on its current page and adds their states to counts.
+func (a *App) scoutIssues(tx storage.Tx, passID string, request contract.ScoutPage, issues []contract.ScoutIssue,
+	counts map[string]int64) (row *storage.ScoutPass, repositories []string, configuration storage.ScoutConfiguration, name string, err error) {
+	configuration, explicit, err := scoutSettings(tx)
+	if err != nil {
+		return
+	}
+	row, repositories, err = checkScoutPass(tx, passID, request.ClaimID, explicit, a.Clock().UTC())
+	if err != nil {
+		return
+	}
+	if repositories[row.RepositoryIndex] != request.RepositoryID || strconv.FormatInt(row.Page, 10) != string(request.Page) {
+		err = &Conflict{"Scout cursor changed; reload the durable pass"}
+		return
+	}
+	if configuration.AuthorID == nil || string(request.VerifiedID) != strconv.FormatInt(*configuration.AuthorID, 10) ||
+		configuration.AuthorLogin == nil || !strings.EqualFold(request.VerifiedLogin, *configuration.AuthorLogin) {
+		err = &Conflict{"Local GitHub credential does not verify the configured author identity"}
+		return
+	}
+	name, err = scoutRepository(tx, request.RepositoryID)
+	if err != nil {
+		return
+	}
+	for _, issue := range issues {
+		var state string
+		state, err = a.observeScout(tx, request.RepositoryID, name, issue, configuration, *row.CaptainID)
+		if err != nil {
+			return
+		}
+		counts[state]++
+	}
+	return
+}
+
+// ScoutPage records a page in transactions of at most scoutPageBatch issues. Only the last
+// one settles the repository, moves the cursor and saves the receipt, so after a failure the
+// page is listed again and the issues already recorded are recognized, not imported twice.
 func (a *App) ScoutPage(ctx context.Context, passID string, request contract.ScoutPage) (any, error) {
 	var result any
 	var nextCaptain string
-	key := request.ClaimID + ":" + request.RepositoryID + ":" + string(request.Page)
+	scope, key := "issue-scout:"+passID, request.ClaimID+":"+request.RepositoryID+":"+string(request.Page)
+	recorded, rest := map[string]int64{}, request.Issues
+	for received := false; len(rest) > scoutPageBatch && !received; {
+		var counts map[string]int64
+		err := a.Store.Write(ctx, func(tx storage.Tx) error {
+			// The last transaction replays or refuses a page that already has a receipt.
+			_, err := tx.Receipt(scope, key)
+			if received = err == nil; received || err != storage.ErrNotFound {
+				return err
+			}
+			counts = map[string]int64{}
+			_, _, _, _, err = a.scoutIssues(tx, passID, request, rest[:scoutPageBatch], counts)
+			return err
+		})
+		if err != nil {
+			return nil, err
+		}
+		if !received {
+			for state, count := range counts {
+				recorded[state] += count
+			}
+			rest = rest[scoutPageBatch:]
+		}
+	}
 	err := a.Store.Write(ctx, func(tx storage.Tx) error {
 		nextCaptain = ""
 		var err error
-		result, err = replay(tx, "issue-scout:"+passID, &key, request, func() (any, error) {
-			now := a.Clock().UTC()
-			configuration, explicit, err := scoutSettings(tx)
+		result, err = replay(tx, scope, &key, request, func() (any, error) {
+			added := maps.Clone(recorded)
+			row, repositories, configuration, name, err := a.scoutIssues(tx, passID, request, rest, added)
 			if err != nil {
 				return nil, err
-			}
-			row, repositories, err := checkScoutPass(tx, passID, request.ClaimID, explicit, now)
-			if err != nil {
-				return nil, err
-			}
-			if repositories[row.RepositoryIndex] != request.RepositoryID || strconv.FormatInt(row.Page, 10) != string(request.Page) {
-				return nil, &Conflict{"Scout cursor changed; reload the durable pass"}
-			}
-			if configuration.AuthorID == nil || string(request.VerifiedID) != strconv.FormatInt(*configuration.AuthorID, 10) ||
-				configuration.AuthorLogin == nil || !strings.EqualFold(request.VerifiedLogin, *configuration.AuthorLogin) {
-				return nil, &Conflict{"Local GitHub credential does not verify the configured author identity"}
 			}
 			counts, err := scoutCounts(row)
 			if err != nil {
 				return nil, err
 			}
-			repository, err := tx.Repository(request.RepositoryID)
-			if err != nil {
+			for state, count := range added {
+				counts[state] += count
+			}
+			if err := a.settleScout(tx, request.RepositoryID, name, *row.CaptainID, request.Unavailable, !request.HasMore); err != nil {
 				return nil, err
 			}
-			name := githubRepository(repository.Remote)
-			if name == nil {
-				return nil, errors.New("Stored scout repository is not a GitHub repository")
-			}
-			for _, issue := range request.Issues {
-				state, err := a.observeScout(tx, request.RepositoryID, strings.ToLower(*name), issue, configuration, *row.CaptainID)
-				if err != nil {
-					return nil, err
-				}
-				counts[state]++
-			}
-			index, page := row.RepositoryIndex, int64(1)
-			if request.HasMore {
-				if row.Page == math.MaxInt64 {
-					return nil, errors.New("Scout page exceeds SQLite integer range")
-				}
-				page = row.Page + 1
-			} else {
-				index++
+			index, page, err := moveScoutCursor(tx, row, request)
+			if err != nil {
+				return nil, err
 			}
 			if err := a.advanceScout(tx, row, index, page, counts, len(repositories), configuration.CadenceMinutes); err != nil {
 				return nil, err

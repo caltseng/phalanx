@@ -36,6 +36,8 @@ var schemaIdentities = [...]string{
 	"1c63ea60a39a98046dd05e89d0d146a820e99d392ff03b4e85dc0d5e78a7b5cd",
 	"8b89eede865f36ac76d92669fca5216477324a692ffd0fa293be7ef869a9ba39",
 	"4a602d38b7cbe7122f08b6571edeb2459d2602e6795a3910485ab53f459bb78c",
+	"79ee741da190662cb5f1a2fb137c81f349110b06cf4a91672020afd068a8eb83",
+	"8ec538ca5d67920ff9ecd19e0842fe721a7149456b533860c058edae200b90f2",
 }
 
 const SchemaVersion = OldestUpgradableVersion + len(schemaIdentities) - 1

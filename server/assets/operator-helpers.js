@@ -126,7 +126,7 @@
   // from the board source so the shell and board hide their controls.
   function readOnly(source) {
     for (const name of ["create", "repositories", "capacity", "saveCapacity", "saveScoutSettings", "decideScout", "retryFinalization",
-      "handoff"]) {
+      "mergeAuthorizations", "authorizeMerge", "withdrawMerge", "handoff"]) {
       delete source[name];
     }
     source.readOnly = true;

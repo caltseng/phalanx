@@ -55,6 +55,8 @@ def required_flag_actions(flags, items, captain_id):
         if reference in linked or owner_cleanup_flag(flag) or flag.get("retained"):
             continue
         kind = flag["kind"]
+        if kind == "host_merge_authorization":
+            continue  # Only the owner can act, and Needs you already asks once.
         if kind in {"deployed", "deployment_pending"}:
             continue
         if kind.startswith(FLAG_PREFIX):
