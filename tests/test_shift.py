@@ -1196,7 +1196,7 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
         self.assertIn("stopped reporting", self.blocked_flags()[0]["reason"])
         shift.heartbeat(self.api, self.charter, successor, state="ended")
         state, checked = self.hand_off(captain)
-        self.assertEqual((state, checked["status"]), ("active", "ambiguous"))
+        self.assertEqual((state, checked["status"]), ("active", "ended"))
         self.assertIn("ended before taking over", self.blocked_flags()[0]["reason"])
         # The owner starts one that works: it takes over although an earlier one failed.
         replacement = shift.start(self.api, self.charter, "chat-3", captain, config=self.config)["captain"]["id"]
@@ -1204,6 +1204,25 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
             shift.wake(self.api, self.charter, replacement, config=self.config)
         self.assertEqual(self.blocked_flags(), [])
         self.assertEqual(self.hand_off(captain)[0], "ending")
+
+    def test_lost_predecessor_neither_warns_about_nor_restrains_a_working_successor(self):
+        captain, successor = self.rotating()
+        self.handoff_began(captain, 31)
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute("UPDATE captains SET heartbeat_at='2000-01-01T00:00:00+00:00' WHERE id=?", (captain,))
+        for _ in range(2):
+            self.assertNotIn("handoff_trial", shift.wake(self.api, self.charter, successor, config=self.config))
+        self.assertEqual(self.hand_off(successor)[0], "active")
+        later = shift.start(self.api, self.charter, "chat-3", successor, config=self.config)["captain"]["id"]
+        for _ in range(2):
+            shift.wake(self.api, self.charter, later, config=self.config)
+        self.assertEqual(self.hand_off(successor)[0], "ending")
+        shift.heartbeat(self.api, self.charter, successor, state="ended")
+        self.assertEqual(self.blocked_flags(), [])
+        # A replacement for a lost Captain is never on trial, even if that Captain's session reports again.
+        lost = shift.start(self.api, self.charter, "chat-4", config=self.config)["captain"]["id"]
+        replacement = shift.start(self.api, self.charter, "chat-5", lost, config=self.config)["captain"]["id"]
+        self.assertNotIn("handoff_trial", shift.wake(self.api, self.charter, replacement, config=self.config))
 
     def test_handoff_without_a_registered_successor_is_flagged_and_an_owner_stop_ends_at_once(self):
         captain = shift.start(self.api, self.charter, "chat-1", config=self.config)["captain"]["id"]

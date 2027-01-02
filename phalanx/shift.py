@@ -99,10 +99,10 @@ def write_access_blocker(worktrees):
     Only a real write shows what a sandbox allows, on every OS: permission bits and `os.access` don't.
     """
     folder = Path(worktrees).absolute()
-    while not folder.exists() and folder != folder.parent:
-        folder = folder.parent
-    probe = folder / f".phalanx-write-check-{secrets.token_hex(8)}"
     try:
+        while not folder.exists() and folder != folder.parent:
+            folder = folder.parent
+        probe = folder / f".phalanx-write-check-{secrets.token_hex(8)}"
         with probe.open("xb"):
             pass
         probe.unlink()
@@ -1005,7 +1005,10 @@ def wake(api, charter, captain_id, *, config):
 
 
 def trial_predecessor(api, captain):
-    """Return the predecessor that still coordinates, or None once this Captain may coordinate itself."""
+    """Return the predecessor that still coordinates, or None once this Captain may coordinate itself.
+
+    Only a predecessor that began a handoff holds its successor on trial, as the server's onTrial says.
+    """
     if captain["state"] != "active" or not captain.get("parent_id"):
         return None
     try:
@@ -1014,7 +1017,7 @@ def trial_predecessor(api, captain):
         if error.status == 404:  # Its registration was removed after it ended.
             return None
         raise
-    return parent if parent["state"] == "active" and parent["live"] else None
+    return parent if parent["state"] == "active" and parent["live"] and parent["handoff_note"] else None
 
 
 def _trial_wake(api, charter, current, predecessor, config):
@@ -1043,6 +1046,10 @@ def successor_status(api, captain):
                                           "stay on shift and keep covering work."}
     rows = [row for row in (api(f"/v1/captains/{_q(successor)}") for successor in captain["successors"])
             if row["state"] != "ended"]
+    if not rows:
+        return {"status": "ended", "captain_ids": captain["successors"],
+                "next": "The successor ended before taking over. Stay on shift and start no other: after 30 minutes the "
+                        "owner is told, and decides when to start one that has the access it needs."}
     rows = [row for row in rows if row["live"]] or rows
     if len(rows) != 1:
         return {"status": "ambiguous", "captain_ids": captain["successors"],
@@ -1059,7 +1066,7 @@ def successor_status(api, captain):
                     "on your next one. Never start another: after 30 minutes the owner is told what is wrong."}
 
 
-def handoff(api, charter, captain_id, note, command):
+def handoff(api, charter, captain_id, note, command, *, config=None):
     """Save the handoff, say how to launch or find the successor, and start ending once it has proved itself.
 
     Until then this Captain stays active and covers the work, so a successor that can't work never
@@ -1072,7 +1079,8 @@ def handoff(api, charter, captain_id, note, command):
     current = api(f"/v1/captains/{_q(captain_id)}")
     successor = successor_status(api, current)
     leaving = current["state"] != "active" or successor["status"] == "ready" or note.startswith(STOP_NOTE)
-    ending = heartbeat(api, charter, captain_id, state="ending" if leaving else "active", handoff_note=note)
+    ending = heartbeat(api, charter, captain_id, state="ending" if leaving else "active", handoff_note=note,
+                       config=config)
     captain = ending["captain"]
     successors = [api(f"/v1/captains/{_q(successor)}") for successor in captain["successors"]]
     return {

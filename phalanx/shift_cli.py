@@ -842,7 +842,7 @@ def run_shift(args):
             "review-flag": lambda: review_flag(api, args.item, args.execution, args.kind, args.outcome,
                                                captain_id=args.captain),
             "handoff": lambda: {**shift.handoff(api, charter, args.captain, args.note,
-                _shift_command(config, args.config, home)), "maintenance": maintenance_status(config)},
+                _shift_command(config, args.config, home), config=config), "maintenance": maintenance_status(config)},
             "cleanup-handoff": lambda: cleanup_handoff(api, args.captain),
             "retire-reconciler": lambda: api(f"/v1/reconcilers/{_q(args.runner_id)}", method="DELETE"),
             "retire-captain": lambda: api(f"/v1/captains/{_q(args.stale)}/retire", body=_retire_captain_body(args)),

@@ -175,7 +175,8 @@ terminal:
   (`CronList`), recreate the wake if it is missing and run the wake prompt now.
 - **Terminal closed:** rerun the [start command](#start-a-captain) with `--resume`. It reopens the
   same session and tells it to keep its registration, check `CronList`, recreate the wake only if it
-  is missing and wake now. Restart a sleep loop the same way.
+  is missing and wake now. Restart a sleep loop the same way. While a registered successor is open,
+  `--resume` applies to the successor.
 - **Session can't be resumed:** let the [scheduled keeper](#keep-it-running) start one successor, or
   follow the [keeper](../phalanx/prompts/keeper.md) recovery steps. Never start a second Captain while
   the first may still be running.
@@ -199,7 +200,8 @@ same command on each wake; reruns find that start and never open another.
 | `registered` | The successor is registered but hasn't recorded two wakes. Stay on shift |
 | `blocked` | The successor reports the listed `blockers`. Stay on shift |
 | `ready` | The successor is live, unblocked and has recorded two wakes. Rerun `shift handoff`, then end the shift |
-| `ambiguous` | More than one successor is live, or the only one ended. Reconcile before ending |
+| `ended` | The successor ended before taking over. Stay on shift. Once the owner has fixed the cause, they rerun this command with `--restart` to start another |
+| `ambiguous` | More than one successor is live. Reconcile before ending |
 
 The shared [handoff rule](direct-sessions.md#captain-succession) decides who coordinates meanwhile
 and when the owner is told.
@@ -243,6 +245,7 @@ make the keeper stop recovering until Phalanx is updated.
 | A new session closed before recording anything | Repeats that start once |
 | A requested start is still waiting, for example at a prompt | Nothing; the owner answers it, or uses `--restart` after verifying that it closed |
 | The Captain being replaced came back or already has a successor | Drops the replacement that never registered |
+| A retiring Captain's session stopped before its successor registered | Resumes the retiring Captain and keeps the successor's start |
 | No Claude Code Captain has run on this host | Nothing; [start the first one](#start-a-captain) yourself |
 
 A lock and the session record beside the config make overlapping keepers, retries and restarts find

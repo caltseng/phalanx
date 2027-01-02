@@ -25,14 +25,15 @@ func handingOff(row storage.Captain) bool {
 	return row.State == "ending" || row.State == "active" && present(row.HandoffNote)
 }
 
-// onTrial reports whether a Captain's predecessor still coordinates. Until the predecessor leaves or
-// goes stale, the successor only proves that it can work, so the two never coordinate the same work.
+// onTrial reports whether a Captain's predecessor began a handoff and still coordinates. Until it
+// leaves or goes stale, the successor only proves that it can work, so the two never coordinate the
+// same work. A predecessor replaced without a handoff can't put its replacement on trial.
 func onTrial(row storage.Captain, live map[string]storage.Captain) bool {
 	if row.ParentID == nil {
 		return false
 	}
 	parent, ok := live[*row.ParentID]
-	return ok && parent.State == "active"
+	return ok && parent.State == "active" && handingOff(parent)
 }
 
 func requireOffTrial(tx storage.Tx, row storage.Captain, now time.Time) error {
@@ -47,7 +48,7 @@ func requireOffTrial(tx storage.Tx, row storage.Captain, now time.Time) error {
 		return err
 	}
 	coordinating, err := captainCoordinating(parent, now)
-	if err == nil && coordinating {
+	if err == nil && coordinating && handingOff(parent) {
 		return &Conflict{"Captain " + row.ID + " is on trial: its predecessor " + parent.ID +
 			" stays on shift and covers the work until this Captain's handoff completes"}
 	}
@@ -102,6 +103,9 @@ func successorProblem(captain storage.Captain, successors []storage.Captain, liv
 		return "", err
 	}
 	problems := []string{}
+	if successor.State != "active" {
+		problems = append(problems, "it is already ending its own shift")
+	}
 	if pickup.WorkspaceReadOnly && !own.WorkspaceReadOnly {
 		problems = append(problems, "its workspace is read-only")
 	}
@@ -118,6 +122,23 @@ func successorProblem(captain storage.Captain, successors []storage.Captain, liv
 	return strings.Join(problems, "; "), nil
 }
 
+// usableCaptain reports whether any Captain can coordinate now.
+func usableCaptain(live map[string]storage.Captain) (bool, error) {
+	for _, row := range live {
+		if row.State != "active" || onTrial(row, live) {
+			continue
+		}
+		pickup, err := captainPickup(row)
+		if err != nil {
+			return false, err
+		}
+		if !pickup.WorkspaceReadOnly && pickup.LaunchBlocker == nil {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // successorFlags tells the owner once when a handoff can't complete. The flag clears itself as soon
 // as the successor proves itself or the retiring Captain leaves.
 func successorFlags(tx storage.Tx, now time.Time, current pickupContext) ([]FlagView, error) {
@@ -127,14 +148,19 @@ func successorFlags(tx storage.Tx, now time.Time, current pickupContext) ([]Flag
 			successors[*row.ParentID] = append(successors[*row.ParentID], row)
 		}
 	}
+	usable, err := usableCaptain(current.Live)
+	if err != nil {
+		return nil, err
+	}
 	result := []FlagView{}
 	for _, row := range current.AllCaptains {
 		if row.State != "active" || !present(row.HandoffNote) {
 			continue
 		}
 		_, live := current.Live[row.ID]
-		if !live && len(successors[row.ID]) == 0 {
-			continue // captain_stale or no_live_captain already covers a lone Captain.
+		// A lost Captain matters to the owner only while nobody can work. captain_stale covers the rest.
+		if !live && (usable || len(successors[row.ID]) == 0) {
+			continue
 		}
 		receipt, err := tx.Receipt(handoffStartScope, row.ID)
 		if err == storage.ErrNotFound {

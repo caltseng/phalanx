@@ -242,7 +242,7 @@ Captain confirms the owner acted and clears it. Ask questions through the writer
 - **Lost predecessor.** If the retiring Captain goes stale, the trial ends and the successor takes over.
 - **No proof.** 30 minutes after the handoff began, `successor_blocked` names the reasons in Needs you
   and goes to `notify_command` once. The retiring Captain stays on and starts no other successor. The
-  flag clears when the successor proves itself. If the owner starts another one instead, the live one counts.
+  flag clears when the successor proves itself. If the owner starts another one with the same `--parent` instead, the live one counts.
 - **Owner stop.** A note that starts `Stop condition met:` ends the shift at once, without a successor.
 
 How a successor gets the access it needs depends on the runtime; see

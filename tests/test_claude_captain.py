@@ -1,10 +1,12 @@
 """`shift claude-captain`: config setup, one visible session, exact resume and owner-only trust."""
 
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
 import json
 import os
 from pathlib import Path
+import sqlite3
 import sys
 from tempfile import TemporaryDirectory
 import unittest
@@ -686,6 +688,57 @@ class ClaudeCaptainSessionTest(ShiftFixture, unittest.TestCase):
         self.assertEqual(self.api(f"/v1/captains/{captain['id']}")["state"], "active")
         self.assertEqual(self.ending(captain)["captain"]["state"], "ending")
         self.assertEqual(self.api(f"/v1/captains/{successor['id']}")["parent_id"], captain["id"])
+
+    def go_stale(self, captain):
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute("UPDATE captains SET heartbeat_at='2000-01-01T00:00:00+00:00' WHERE id=?", (captain["id"],))
+
+    def test_captain_whose_successor_failed_stays_the_hosts_captain(self):
+        session_id, captain = self.started_captain()
+        handoff = self.ending(captain)
+        failed = self.open(handoff=handoff)["session_id"]
+        self.launched()
+        self.transcript(failed)
+        shift.heartbeat(self.api, self.charter, self.register(failed, parent_id=captain["id"])["id"], state="ended")
+        # No command starts an unrelated second Captain, and the Captain itself never repeats the handoff.
+        for found in (self.open(), self.keep()):
+            self.assertEqual((found["status"], found["captain_id"]), ("registered", captain["id"]))
+        self.assertEqual(self.open(handoff=handoff)["status"], "ended")
+        self.popen.assert_not_called()
+        # The keeper still recovers it after a crash.
+        self.crash()
+        self.go_stale(captain)
+        with self.later():
+            self.assertEqual((self.keep()["status"], self.launched()[0][2]), ("resuming", session_id))
+        self.client(session_id)
+        self.transcript(session_id)
+        shift.heartbeat(self.api, self.charter, captain["id"], wake=True)
+        # The owner's repeat is linked to it, and is itself started only once.
+        again = self.open(handoff=handoff, restart=True)
+        self.assertEqual(again["status"], "starting")
+        self.assertIn(f"--parent {captain['id']}", self.kickoff())
+        self.launched()
+        self.assertEqual(self.open(handoff=handoff)["status"], "pending")
+        self.popen.assert_not_called()
+
+    def test_keeper_recovers_a_captain_lost_before_its_successor_registered(self):
+        session_id, captain = self.started_captain()
+        handoff = self.ending(captain)
+        started = self.open(handoff=handoff)["session_id"]
+        self.launched()
+        self.assertEqual(self.keep()["status"], "pending")
+        self.crash(record_left=False)
+        self.go_stale(captain)
+        with self.later():
+            self.assertEqual((self.keep()["status"], self.launched()[0][2]), ("resuming", session_id))
+        self.client(session_id)
+        self.transcript(session_id)
+        shift.heartbeat(self.api, self.charter, captain["id"], wake=True)
+        self.assertEqual(self.keep()["status"], "registered")
+        # Its next handoff check finds the same successor instead of opening another.
+        checked = self.open(handoff=handoff)
+        self.assertEqual((checked["status"], checked["session_id"]), ("pending", started))
+        self.popen.assert_not_called()
 
     def test_app_handoff_returns_one_start_and_falls_back_only_when_refused(self):
         _, captain = self.started_captain()
