@@ -39,6 +39,16 @@ class DocsTest(unittest.TestCase):
         decisions = (root / "docs" / "decisions.md").read_text(encoding="utf-8")
         self.assertLessEqual(len(decisions.split()), 3000)
         self.assertNotRegex(decisions, r"\| Why \||\b[0-9a-f]{40}\b")
+        numbers = [int(number) for number in re.findall(r"^\| (\d+) \|", decisions, re.MULTILINE)]
+        self.assertLessEqual(max(numbers), 138, "the numbered table is closed; add a file to docs/decisions/")
+        for path in (root / "docs" / "decisions").iterdir():
+            with self.subTest(decision=path.name):
+                text = path.read_text(encoding="utf-8")
+                self.assertRegex(path.name, r"^\d{4}-\d{2}-\d{2}-[a-z0-9-]+\.md$")
+                self.assertRegex(text, r"\A# .+\n\n[\s\S]+\n\nDecided by: .+\n\Z")
+                self.assertLessEqual(len(text.split()), 100)
+                for target in re.findall(r"\]\(([^)#:]+)(?:#[^)]*)?\)", text):
+                    self.assertTrue((path.parent / target).exists(), target)
         documents = sorted((root / "docs").rglob("*.md")) + sorted(root.glob("*.md"))
         continuity_sections = []
         for path in documents:

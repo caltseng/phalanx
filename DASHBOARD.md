@@ -317,6 +317,6 @@ Building, Delivering and Total usage and saves one Building <= Total pair.
 
 Notification channel selection remains open.
 Select one channel per user whose messages deep-link to the affected item.
-Captain decisions stay in [decisions.md](docs/decisions.md) until D3 makes reviewable API
+Captain decisions stay in the [decision log](docs/decisions.md), one file each, until D3 makes reviewable API
 records useful. Default-branch CI must be observed locally, never inferred or fetched with
 server-held Git credentials. Later hosted actions do not broaden current local authority.

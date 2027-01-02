@@ -1,9 +1,12 @@
 package httpapi
 
 import (
+	"bytes"
 	"encoding/json"
+	"flag"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"regexp"
 	"strings"
 	"testing"
@@ -236,6 +239,39 @@ func TestOpenAPIListsEveryContractRoute(t *testing.T) {
 				t.Errorf("openapi.json lists unrouted %s %s", method, path)
 			}
 		}
+	}
+}
+
+var updateOpenAPI = flag.Bool("update", false, "rewrite openapi.json in its canonical format")
+
+// One value per line and sorted keys keep unrelated API changes from conflicting in Git.
+func TestOpenAPIFormat(t *testing.T) {
+	const path = "contract-docs/openapi.json"
+	content, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoder := json.NewDecoder(bytes.NewReader(content))
+	decoder.UseNumber()
+	var document any
+	if err := decoder.Decode(&document); err != nil {
+		t.Fatal(err)
+	}
+	var formatted bytes.Buffer
+	encoder := json.NewEncoder(&formatted)
+	encoder.SetEscapeHTML(false)
+	encoder.SetIndent("", "  ")
+	if err := encoder.Encode(document); err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Equal(content, formatted.Bytes()) {
+		return
+	}
+	if !*updateOpenAPI {
+		t.Fatal("openapi.json is not indented with sorted keys; from server, run: go test ./internal/httpapi -run TestOpenAPIFormat -update")
+	}
+	if err := os.WriteFile(path, formatted.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
 	}
 }
 

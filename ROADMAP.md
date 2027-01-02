@@ -1,6 +1,6 @@
 # Phalanx roadmap
 
-This is the order of the big steps. Each stage links to the specs that define it and the [implementation plan](IMPLEMENTATION_PLAN.md) rows that deliver it. Decisions are logged in [docs/decisions.md](docs/decisions.md).
+This is the order of the big steps. Each stage links to the specs that define it and the [implementation plan](IMPLEMENTATION_PLAN.md) rows that deliver it. Decisions are logged one file each, as the [decision log](docs/decisions.md) describes.
 
 **v1 comes first.** No multi-user work, and no further hosting work beyond the
 2026-12-03 API and Scribe cutover, starts until v1 is done, validated, polished and

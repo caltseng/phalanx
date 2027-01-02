@@ -3,11 +3,11 @@
 ## Start here
 
 - Before starting a task, check for a matching skill in `.agents/skills/<name>/SKILL.md` and follow it; if your runtime does not discover repo skills automatically, read the matching file directly.
-- Read [README.md](README.md) for the project goal and [SPEC.md](SPEC.md) for the current design. Treat options in the design questions as proposals. Record decisions in [docs/decisions.md](docs/decisions.md) as they are made.
+- Read [README.md](README.md) for the project goal and [SPEC.md](SPEC.md) for the current design. Treat options in the design questions as proposals. Record each decision as it is made in its own new file under `docs/decisions/`, following [docs/decisions.md](docs/decisions.md); never add a numbered row.
 - Implement against the current Markdown spec in small, independently reviewable PRs. Track remaining work in [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md).
 - Feature PRs don't edit IMPLEMENTATION_PLAN.md. The Captain or plan session batches status and ordering updates after merges.
 - Branch new work from `main`. Stack only when the code truly depends on an unmerged PR.
-- The Captain resolves routine design questions and logs decisions and their actual authors in [docs/decisions.md](docs/decisions.md) for owner review. To change an explicit owner decision or obtain missing authority, follow [Owner decisions](phalanx/prompts/captain.md#owner-decisions).
+- The Captain resolves routine design questions and logs decisions and their actual authors in the [decision log](docs/decisions.md) for owner review. To change an explicit owner decision or obtain missing authority, follow [Owner decisions](phalanx/prompts/captain.md#owner-decisions).
 
 ## Design priorities
 
