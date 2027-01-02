@@ -2,7 +2,7 @@
   "use strict";
 
   const GLYPH = { attn: "!", ok: "✓", fail: "✕", muted: "–" };
-  const DISPLAY_LABEL = { checked_in: "Merged", no_change: "Verified no change", };
+  const DISPLAY_LABEL = { checked_in: "Merged", no_change: "Verified no change" };
   // Flag kind: [what happened, who acts next]. Recorded owner notices and recovery text can override the actor.
   const FLAG_KINDS = {
     active_overdue: ["Still running after 90 minutes", "captain"],
