@@ -113,14 +113,68 @@ class ClaudeCodeAdapterTest(unittest.TestCase):
         session = claude_code.read_session(path, self.home)
         self.assertIn("nonce-1", session["first_message"])
         self.assertEqual(session["compaction_count"], 1)
-        tokens, messages = claude_code.usage(session, start, start + timedelta(minutes=1))
-        self.assertEqual(messages, 2)
-        self.assertEqual(tokens, {"input": 15, "output": 5})
-        tokens, _ = claude_code.usage(session, start, start + timedelta(seconds=2))
-        self.assertEqual(tokens, {"input": 10, "output": 4, "cache_read": 3, "cache_write": 2})
+        usage = claude_code.usage(session, start, start + timedelta(minutes=1))
+        self.assertEqual(usage["messages"], 2)
+        self.assertEqual(usage["tokens"], {"input": 15, "output": 5})
+        usage = claude_code.usage(session, start, start + timedelta(seconds=2))
+        self.assertEqual(usage["tokens"], {"input": 10, "output": 4, "cache_read": 3, "cache_write": 2, "total": 19})
         with self.assertRaisesRegex(ShiftError, "ran outside"):
             claude_code.read_session(path, self.home / "elsewhere")
         self.assertIsNone(claude_code.read_session(self.home / "missing.jsonl"))
+
+    def test_usage_covers_models_subagents_reasoning_and_missing_transcripts(self):
+        start = datetime.now(UTC) - timedelta(minutes=5)
+
+        def message(key, model, output=10, offset=1, **usage):
+            return {"type": "assistant", "timestamp": stamp(start + timedelta(seconds=offset)),
+                    "message": {"id": key, "model": model, "content": [{"type": "text", "text": "private words"}],
+                                "usage": {"input_tokens": 2, "output_tokens": output, "cache_read_input_tokens": 100,
+                                          "cache_creation_input_tokens": 30, "speed": "standard",
+                                          "output_tokens_details": {"thinking_tokens": 4},
+                                          "cache_creation": {"ephemeral_5m_input_tokens": 10,
+                                                             "ephemeral_1h_input_tokens": 20}, **usage}}}
+
+        def launched(agent, offset=1):
+            return {"type": "user", "timestamp": stamp(start + timedelta(seconds=offset)), "isMeta": True,
+                    "toolUseResult": {"agentId": agent}}
+
+        path = self.home / "s.jsonl"
+        folder = self.home / "s" / "subagents"
+        write_transcript(path, "s", self.home, [
+            message("m1", "model-a", 1), message("m1", "model-a"), message("m2", "model-b"),
+            message("m3", "model-b", cache_read_input_tokens=100_000), message("m4", "model-b", speed="fast"),
+            message("notice", "<synthetic>"), launched("one"), launched("late", 7200)])
+        # The subagent repeats one inherited message, and one of its messages is outside ownership.
+        write_transcript(folder / "agent-one.jsonl", "s", self.home, [
+            message("m1", "model-a"), message("s1", "model-b"), message("s2", "model-b", offset=7200)])
+
+        def collect():
+            return claude_code.usage(claude_code.read_session(path), start, start + timedelta(minutes=1))
+
+        usage = collect()
+        self.assertEqual(usage["messages"], 5)
+        self.assertEqual(usage["tokens"], {"input": 10, "output": 50, "cache_read": 100_400, "cache_write": 150,
+                                           "reasoning": 20, "total": 100_610})
+        self.assertEqual(usage["subagents"], {"included": 1, "missing": 0})
+        self.assertEqual([(row["agent"], row["model"], row["pricing"], row["messages"]) for row in usage["model_usage"]],
+                         [("main", "model-a", "standard", 1), ("main", "model-b", "other", 1),
+                          ("main", "model-b", "over_100k", 1), ("main", "model-b", "standard", 1),
+                          ("subagent", "model-b", "standard", 1)])
+        self.assertEqual({row["cache_write_1h"] for row in usage["model_usage"]}, {20})
+        for field, value in usage["tokens"].items():
+            self.assertEqual(sum(row["tokens"][field] for row in usage["model_usage"]), value)
+        self.assertNotIn("private", json.dumps(usage))
+
+        # A launched, described or empty subagent transcript that cannot be read makes coverage partial.
+        write_transcript(path, "s", self.home, [message("m1", "model-a", output_tokens_details=None,
+                                                         cache_creation=None), launched("gone")])
+        (folder / "agent-described.meta.json").write_text("{}", encoding="utf-8")
+        (folder / "agent-empty.jsonl").write_text("not json", encoding="utf-8")
+        usage = collect()
+        self.assertEqual(usage["subagents"], {"included": 1, "missing": 3})
+        self.assertNotIn("reasoning", usage["tokens"])
+        self.assertEqual(usage["tokens"]["total"], 284)
+        self.assertNotIn("cache_write_1h", usage["model_usage"][0])
 
     def test_writer_launch_recovers_by_derived_session_and_refuses_foreign_kickoffs(self):
         worktree = self.home / "worktree"
@@ -355,6 +409,14 @@ class ClaudeCodeCaptainTest(ShiftFixture, unittest.TestCase):
         self.assertEqual((provisional["status"], provisional["provider"]), ("pending_final", "anthropic"))
         self.assertEqual(provisional["tokens"]["input"], 10)
         self.ok("/v1/writer/usage", token, provisional)
+        # A launched subagent without a transcript makes coverage partial but keeps the writer collectable.
+        described = claude_code.transcript_path(worktree, session_id).with_suffix("") / "subagents"
+        described.mkdir(parents=True)
+        (described / "agent-gone.meta.json").write_text("{}", encoding="utf-8")
+        partial = usage_collection.active_snapshot(writer_api)
+        self.assertEqual(partial["status"], "partial")
+        self.assertIn("1 subagent transcript(s) are missing", partial["reason"])
+        self.ok("/v1/writer/usage", token, partial)
 
         for field in ({"report_markdown": "# Report\n"}, {"report_revision": None}, {"report_revision": None}):
             binding = self.ok("/v1/writer", token)

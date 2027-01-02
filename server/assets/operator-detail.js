@@ -129,6 +129,86 @@
     return h("div", { class: "block" }, h("h4", { text: "Stage path" + (returns ? " · " + returns + " returns" : "") }), rail);
   }
 
+  const compactCount = new Intl.NumberFormat(undefined, { notation: "compact", maximumSignificantDigits: 3 });
+
+  // A rounded value whose exact form shows on hover or focus and is always read to assistive technology.
+  function exactNode(text, exact) {
+    return text === exact ? h("span", { text }) : h("span", { class: "exact", tabindex: "0", "data-tooltip": exact }, text,
+      h("span", { class: "sr-only", text: " (exactly " + exact + ")" }));
+  }
+
+  const countNode = (value, suffix = "") =>
+    exactNode(compactCount.format(BigInt(value)) + suffix, BigInt(value).toLocaleString() + suffix);
+
+  function costNode(amount, suffix = "") {
+    const value = Number(amount);
+    return exactNode((value > 0 && value < .01 ? "<$0.01" : "$" + value.toFixed(2)) + suffix, "$" + amount);
+  }
+
+  const joined = parts => parts.filter(Boolean).flatMap((part, index) => index ? [" · ", part] : [part]);
+
+  const TOKEN_LABELS = { input: "Input tokens", output: "Output tokens", cache_read: "Cache read tokens",
+    cache_write: "Cache write tokens", reasoning: "Reasoning tokens", total: "Total tokens" };
+
+  // Counters with a value become rows; the rest are named together in one note.
+  function tokenRows(tokens, { subtotal, coverage, claude, withTotal }) {
+    const rows = [], missing = [];
+    for (const key of ["input", "output", "cache_write", "cache_read", "reasoning", ...(withTotal ? ["total"] : [])]) {
+      const title = claude && key === "input" ? "New input tokens" : TOKEN_LABELS[key];
+      const count = tokens[key];
+      const measured = coverage?.[key];
+      const partial = subtotal && subtotal.field_sessions[key] < subtotal.covered_sessions;
+      if (claude && key === "reasoning" && count != null && tokens.output != null) continue;
+      if (measured && measured.measured < measured.events) {
+        rows.push([title, `Incomplete coverage (${measured.measured}/${measured.events} events)`]);
+      } else if (subtotal?.incomplete_token_sessions?.[key] && count == null) {
+        rows.push([title, "Incomplete coverage"]);
+      } else if (count == null) {
+        missing.push(TOKEN_LABELS[key].toLowerCase());
+      } else {
+        rows.push([title, h("span", {}, countNode(count), partial && " (partial)",
+          claude && key === "cache_read" && h("span", { class: "faint", text: " reused, not new" }),
+          claude && key === "output" && tokens.reasoning != null &&
+            h("span", { class: "faint" }, " including ", countNode(tokens.reasoning), " reasoning",
+              subtotal?.field_sessions.reasoning < subtotal?.covered_sessions && " (partial)"))]);
+      }
+    }
+    return { rows, missing };
+  }
+
+  function missingNote(missing) {
+    return missing.length ? h("p", { class: "faint", text: "Not reported: " + missing.join(", ") }) : null;
+  }
+
+  function estimateNote(estimate) {
+    if (!estimate) return null;
+    const source = safeUrl(estimate.price_source, { httpsOnly: true });
+    return h("p", { class: "faint" }, estimate.amount
+      ? "Estimated at published API token prices as of " + estimate.price_date + ", without per-use tool fees. Not a bill. "
+      : "No cost estimate: " + estimate.reason + ". ", source && h("a", { href: source, text: "Price source ↗" }));
+  }
+
+  const modelUsage = session => session.snapshot?.model_usage ?? [];
+  const sessionModels = session => [...new Set([session.snapshot?.model, ...modelUsage(session).map(entry => entry.model)])]
+    .filter(Boolean);
+
+  // Main-session and subagent totals are parts of the session total, never additions to it.
+  function agentRows(sessions) {
+    const entries = sessions.flatMap(modelUsage);
+    if (!entries.some(entry => entry.agent === "subagent")) return [];
+    return [["main", "Main session"], ["subagent", "Subagents"]].map(([agent, title]) => {
+      const totals = entries.filter(entry => entry.agent === agent).map(entry => entry.tokens.total);
+      return [title, totals.length && (totals.includes(null) ? "Incomplete token counts" :
+        countNode(totals.reduce((sum, value) => sum + BigInt(value), 0n), " of total"))];
+    });
+  }
+
+  function coverageNote(sessions) {
+    const missing = sessions.reduce((sum, session) => sum + (session.snapshot?.subagents?.missing ?? 0), 0);
+    return missing ? h("p", { class: "warn", text: "Partial coverage: " + missing + " subagent " +
+      (missing === 1 ? "transcript is" : "transcripts are") + " missing or unreadable" }) : null;
+  }
+
   function observedUsage(usage, executionId, now) {
     const box = h("div", { class: "block observed-usage" }, h("h4", { text: "Observed usage" }));
     const sessions = usage?.sessions.filter(session => session.session_id) ?? [];
@@ -137,27 +217,9 @@
       return box;
     }
     const current = sessions.filter(session => session.execution_id === executionId);
-    const formatCount = value => value == null ? "Not reported" :
-      BigInt(value).toLocaleString();
-    const quantity = value => value.amount + " " + value.unit;
-    const quantityDetails = value => value ? h("span", { text: quantity(value) + (value.basis === "estimated" ? " (estimated)" : ""),
-      title: label(value.basis) + " · " + value.source }) : "Not reported";
-    const tokenFacts = (tokens, subtotal, coverage) => [
-      ["input", "Input tokens"], ["output", "Output tokens"], ["cache_read", "Cache read tokens"],
-      ["cache_write", "Cache write tokens"], ["reasoning", "Reasoning tokens"], ["total", "Total tokens"]
-    ].map(([key, title]) => {
-      const count = tokens[key];
-      const measured = coverage?.[key];
-      if (measured && measured.measured < measured.events) {
-        return [title, `Incomplete coverage (${measured.measured}/${measured.events} events)`];
-      }
-      const partial = subtotal && subtotal.field_sessions[key] < subtotal.covered_sessions;
-      if (subtotal?.incomplete_token_sessions?.[key] && (count == null || key === "total")) {
-        return [title, "Incomplete coverage"];
-      }
-      return [title, count == null || key === "total" && partial ? "Not reported" :
-        formatCount(count) + (partial ? " (partial)" : "")];
-    });
+    const quantityDetails = value => value && h("span", {
+      text: value.amount + " " + value.unit + (value.basis === "estimated" ? " (estimated)" : ""),
+      title: label(value.basis) + " · " + value.source });
     const elapsed = snapshot => {
       const start = epoch(snapshot.window_start);
       const end = epoch(snapshot.cutoff);
@@ -174,17 +236,32 @@
       ...(current.length === sessions.length ? [] : [["Item subtotal", usage.item, sessions]])
     ]) {
       const included = rows.filter(session => session.included);
-      const models = [...new Set(included.map(session => session.snapshot.model).filter(Boolean))];
+      const claude = included.length > 0 && included.every(session => session.runtime === "claude-code");
+      const models = [...new Set(included.flatMap(sessionModels))];
       const windows = included.map(session => elapsed(session.snapshot));
-      box.append(h("h5", { text: title }), facts([
-        ["Status", label(subtotal.status) + ` · ${subtotal.covered_sessions}/${rows.length} sessions covered`],
-        ["Credits", subtotal.credits ? h("span", {}, quantityDetails(subtotal.credits),
-          " · " + label(subtotal.credits_status || (subtotal.status === "observed" ? "final" : "provisional"))) : "Not reported"],
-        ...tokenFacts(subtotal.tokens, subtotal),
-        ["Model", models.join(", ") || "Not reported"],
-        ["Observed duration", windows.length && windows.every(value => value != null) ?
-          duration(windows.reduce((sum, value) => sum + value, 0)) : "Not reported"]
-      ]));
+      const observed = windows.length && windows.every(value => value != null) ?
+        duration(windows.reduce((sum, value) => sum + value, 0)) : null;
+      const { tokens, estimate, credits } = subtotal;
+      const totalPartial = subtotal.field_sessions.total < subtotal.covered_sessions ||
+        subtotal.incomplete_token_sessions?.total;
+      const total = tokens.total != null && !totalPartial ? countNode(tokens.total, " tokens") : null;
+      const { rows: counts, missing } = tokenRows(tokens, { subtotal, claude });
+      if (included.length) {
+        if (!total) missing.push("total tokens");
+        if (!models.length) missing.push("model");
+        if (!observed) missing.push("observed duration");
+        if (!credits && !estimate) missing.push("credits");
+      }
+      const lead = joined([
+        estimate?.amount && costNode(estimate.amount, " estimated cost"),
+        credits && h("span", {}, quantityDetails(credits),
+          " · " + label(subtotal.credits_status || (subtotal.status === "observed" ? "final" : "provisional"))),
+        total, models.join(", "), observed && observed + " observed"
+      ]);
+      box.append(h("h5", { text: title }), lead.length ? h("p", { class: "usage-lead" }, lead) : "", facts([...(included.length ? counts : []), ...agentRows(included)]));
+      for (const note of [coverageNote(included), estimateNote(estimate), included.length ? missingNote(missing) : null,
+        h("p", { class: "faint", text: label(subtotal.status) +
+          ` · ${subtotal.covered_sessions}/${rows.length} sessions covered` })]) if (note) box.append(note);
     }
     for (const session of sessions) {
       const snapshot = session.snapshot || session.acquisition_error;
@@ -193,11 +270,16 @@
         session.runtime, short(session.session_id), label(session.status)
       ].join(" · ");
       const observed = snapshot && elapsed(snapshot);
+      const models = sessionModels(session).join(", ") || snapshot?.model;
+      const { rows: counts, missing } = tokenRows(snapshot?.tokens ?? {}, { coverage: snapshot?.token_coverage,
+        claude: session.runtime === "claude-code", withTotal: true });
+      if (!models) missing.push("model");
+      if (!snapshot?.credits && !session.estimate) missing.push("credits");
       box.append(h("details", { class: "work-brief" }, h("summary", { text: heading }),
         h("p", { class: "pre", text: session.reason }),
         facts([
           ["Session", session.session_id],
-          ["Model", snapshot?.model || "Not reported"],
+          ["Model", models],
           ["Source", snapshot && [snapshot.provider, snapshot.source, snapshot.source_version, snapshot.origin].join(" · ")],
           ["Scope", snapshot && label(snapshot.scope)],
           ["Window start", usageTime(snapshot?.window_start, "Window start")],
@@ -205,7 +287,15 @@
           ["Observed", usageTime(snapshot?.observed_at, "Observed")],
           ["Ownership ended", usageTime(session.ended_at, "Ownership ended")],
           ["Observed duration", observed == null ? null : duration(observed)],
-          ...tokenFacts(snapshot?.tokens ?? {}, null, snapshot?.token_coverage),
+          ["Estimated cost", session.estimate?.amount && costNode(session.estimate.amount)],
+          ...counts,
+          ...modelUsage(session).map(entry => [entry.agent === "main" ? "Main session" : "Subagents", h("span", {}, joined([
+            entry.model || "Model not recorded", entry.messages + (entry.messages === 1 ? " message" : " messages"),
+            entry.tokens.total != null && countNode(entry.tokens.total, " tokens"),
+            entry.tokens.output != null && countNode(entry.tokens.output, " output"),
+            entry.cache_write_1h > 0 && countNode(entry.cache_write_1h, " one-hour cache write"),
+            entry.pricing === "over_100k" && "prompts over 100K tokens", entry.pricing === "other" && "non-standard price"
+          ]))]),
           ["Credits", quantityDetails(snapshot?.credits)],
           ["Earlier credits", session.prior_credits && h("span", {}, quantityDetails(session.prior_credits.quantity),
             " · through ", usageTime(session.prior_credits.through, "Earlier credit cutoff"))],
@@ -213,6 +303,7 @@
           ["Latest acquisition unavailable", usageTime(session.acquisition_error?.observed_at, "Latest acquisition unavailable")],
           ["Final usage reconciled", usageTime(session.reconciliation?.recorded_at, "Final usage reconciled")]
         ]),
+        missingNote(missing), estimateNote(session.estimate),
         usage.capabilities[session.runtime] && h("p", { class: "faint", text: usage.capabilities[session.runtime] })));
     }
     box.append(h("p", { class: "faint", text: usage.overhead }));

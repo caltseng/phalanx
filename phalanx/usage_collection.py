@@ -182,7 +182,8 @@ def _copilot(session, started, window_start, cutoff, native_file):
     if _count(row.get("credit_events"), _MAX_COUNT) == events:
         credits = _quantity(row.get("total_nano_aiu"), 9, "GitHub AI credits", "provider_reported",
                             "Copilot assistant_usage_events.total_nano_aiu")
-    return tokens, credits, version, "Copilot native usage events within writer ownership", cutoff_text, coverage
+    return (tokens, credits, version, "Copilot native usage events within writer ownership", cutoff_text,
+            {"token_coverage": coverage} if coverage else {})
 
 
 def _claude_code(session_id, started, window_start, ended, _native_file):
@@ -199,11 +200,16 @@ def _claude_code(session_id, started, window_start, ended, _native_file):
     created = session["created_at"] and _timestamp(session["created_at"])
     if not created or not started.replace(microsecond=started.microsecond // 1000 * 1000) <= created <= cutoff:
         return {}, None, version, "Claude Code session creation was outside writer ownership", cutoff_text, {}
-    tokens, messages = claude_code.usage(session, max(created, window_start), cutoff)
-    if not messages:
+    usage = claude_code.usage(session, max(created, window_start), cutoff)
+    if not usage["messages"]:
         return {}, None, version, "No Claude Code usage within writer ownership", cutoff_text, {}
-    return (tokens, None, version, "Claude Code main-session transcript usage within writer ownership; "
-            "separate subagent transcripts excluded", cutoff_text, {})
+    subagents = usage["subagents"]
+    reason = (f"Claude Code transcript usage within writer ownership, including {subagents['included']} "
+              "subagent transcript(s)")
+    if subagents["missing"]:
+        reason += f"; partial because {subagents['missing']} subagent transcript(s) are missing or unreadable"
+    return (usage["tokens"], None, version, reason, cutoff_text,
+            {"model_usage": usage["model_usage"], "subagents": subagents})
 
 
 def _window_snapshot(binding, previous, *, read, config, native_file, unavailable):
@@ -220,7 +226,7 @@ def _window_snapshot(binding, previous, *, read, config, native_file, unavailabl
         "epoch": "session-created", "model": None, "scope": "item_exclusive",
         "window_start": binding["created_at"],
     }
-    coverage = {}
+    details = {}
     if unavailable is not None:
         tokens, credits, version, reason, cutoff = {}, None, series.get("source_version", "unavailable"), unavailable, ended
         observed_at = datetime.now(UTC).isoformat()
@@ -231,7 +237,7 @@ def _window_snapshot(binding, previous, *, read, config, native_file, unavailabl
         if (native_series != (source.provider, source.origin, source.name, "session-created", "item_exclusive")
                 or ended and series["account"] not in ("local", account)):
             raise ValueError("This writer has a different usage source, account or scope; submit --file or --unavailable")
-        tokens, credits, version, reason, cutoff, coverage = read(
+        tokens, credits, version, reason, cutoff, details = read(
             binding["session_id"], started, _timestamp(series["window_start"]), ended, native_file)
         observed_at = cutoff
         # Older clients may have recorded an observation later than the query cutoff.
@@ -241,8 +247,10 @@ def _window_snapshot(binding, previous, *, read, config, native_file, unavailabl
                          observed_at=observed_at, series=series, pending=not ended)
     if unavailable is not None:
         snapshot.update({key: series[key] for key in ("provider", "source", "origin")})
-    if coverage and snapshot["status"] != "unavailable":
-        snapshot["token_coverage"] = coverage
+    if snapshot["status"] != "unavailable":
+        snapshot.update(details)
+        if details.get("subagents", {}).get("missing"):
+            snapshot["status"] = "partial"
     return snapshot
 
 
