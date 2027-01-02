@@ -560,6 +560,8 @@
       await until(() => allow() && !allow().disabled);
     }
     if (ownerMode) {
+      // The board closed settings when the merge button outside it was clicked; only an open panel loads.
+      settings.open = true;
       doc.querySelector("#operator-board").append(settings);
       doc.querySelector("#operator-disconnect").click();
       assert(settings.parentElement.id === "operator-session" && settings.hidden,

@@ -269,6 +269,12 @@ func (a *App) HostMerge(ctx context.Context, itemID, executionID string, request
 		if row == nil || row.ItemID != itemID || row.ExecutionID != executionID {
 			return &Missing{"Merge request not found"}
 		}
+		// Either Captain may record a merge that landed while the owner handed the item on.
+		if request.Outcome != mergeMerged {
+			if err := requireHandoffCaptain(tx, executionID, request.CaptainID, a.Clock()); err != nil {
+				return err
+			}
+		}
 		now := timestamp(a.Clock())
 		if request.Outcome == mergeStarted {
 			if row.Status != mergeRequested && row.Status != mergeStarted {

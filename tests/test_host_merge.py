@@ -91,6 +91,11 @@ class HostMergeTest(ShiftFixture, unittest.TestCase):
         self.assertEqual(status, code, response)
         return response
 
+    def hand_off(self, captain):
+        status, receipt = self.request("/v1/handoffs", OWNER, {
+            "destination_captain_id": captain, "item_ids": [self.item_id]}, key="handoff")
+        self.assertEqual(status, 200, receipt)
+
     def allow(self, **scope):
         return self.owner(ROUTE, scope or {"item_id": self.item_id})
 
@@ -313,6 +318,30 @@ class HostMergeTest(ShiftFixture, unittest.TestCase):
         self.assertIn("on-shift Captain", result["retry_trigger"])
         request, = self.api(ROUTE)["requests"]
         self.assertEqual(request["status"], "requested")
+
+    def test_only_the_captain_the_owner_handed_the_item_to_merges(self):
+        self.requested()
+        source = self.captain
+        self.captain = shift.start(self.api, self.charter, "chat-2", config=self.config)["captain"]["id"]
+        self.hand_off(self.captain)
+        result = host_merge.merge(self.api, self.config, source, self.item_id, gh=self.gh)
+        self.assertEqual((result["outcome"], self.gh.merges), ("retry", []))
+        self.assertIn("The owner handed this item to Captain " + self.captain, result["reason"])
+        self.assertEqual(self.merge()["outcome"], "merged")
+        self.assertEqual(len(self.gh.merges), 1)
+
+    def test_a_landed_merge_is_recorded_by_the_captain_that_sent_it_after_a_handoff(self):
+        self.requested()
+        destination = shift.start(self.api, self.charter, "chat-2", config=self.config)["captain"]["id"]
+
+        def landed_then_handed_off():
+            self.gh.land()
+            self.hand_off(destination)
+            raise publication.PublicationUnavailable("gh api failed: connection reset")
+
+        self.gh.failure = landed_then_handed_off
+        self.assertEqual(self.merge()["outcome"], "merged")
+        self.assertEqual((len(self.gh.merges), len(self.merges_recorded())), (1, 1))
 
     def test_someone_elses_merge_is_never_recorded_as_the_hosts(self):
         self.requested()
