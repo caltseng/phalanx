@@ -176,7 +176,7 @@ def client_environment(env):
             if key == "PHALANX_STORAGE" or key not in SERVER_ONLY_SETTINGS}
 
 
-def run_service(config_path, config, env, service, *, once=False, go_binary=None):
+def run_service(config_path, config, env, service, *, once=False, go_binary=None, log=None):
     if go_binary is not None and service != "server":
         raise ValueError("--go-binary applies only to the server")
     if service == "reconciler":
@@ -184,7 +184,11 @@ def run_service(config_path, config, env, service, *, once=False, go_binary=None
                    "--config", config["reconciler_config"], "--state", config["reconciler_state"]]
         if once:
             command.append("--once")
+        if log is not None:
+            command.extend(("--log", str(log)))
         return subprocess.call(command, env=client_environment(env))
+    if log is not None:
+        raise ValueError("--log applies only to the reconciler")
     require_local_listen_mode(env)
     storage, lock = server_backend(config_path, env)
     if storage == "sqlite":
@@ -223,6 +227,7 @@ def configure_deploy_parser(parser):
         if name == "run":
             action.add_argument("service", choices=("server", "reconciler"))
             action.add_argument("--once", action="store_true")
+            action.add_argument("--log", type=Path, help="private reconciler pass log")
             action.add_argument("--go-binary", type=Path, help="absolute versioned Go package binary")
         elif name == "cli":
             action.add_argument("arguments", nargs=argparse.REMAINDER)
@@ -259,4 +264,8 @@ def run_deploy(args):
                                env=client_environment(env))
     if args.once and args.service != "reconciler":
         raise ValueError("--once applies only to the reconciler")
-    return run_service(path, config, env, args.service, once=args.once, go_binary=args.go_binary)
+    if os.name == "nt" and args.service == "reconciler" and not args.once:
+        from .windows_reconciler import contain_reconciler
+
+        contain_reconciler()
+    return run_service(path, config, env, args.service, once=args.once, go_binary=args.go_binary, log=args.log)

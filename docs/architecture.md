@@ -46,6 +46,8 @@ Native sessions verify their own runtime bindings; the API does not attest those
 identities. Captains inspect native sessions themselves; writers submit their own results. The
 reconciler does not launch sessions or merge PRs. Its only GitHub writes are
 [source-issue closures](direct-path.md#run-the-github-reconciler) after a verified full delivery.
+The [Windows deployment launcher](self-host.md#windows-reconciler-restart) owns the
+reconciler process tree. Server transactions remain the boundary for complete writes.
 
 | Boundary | Authoritative state / responsibility | Implementation |
 | --- | --- | --- |

@@ -8,6 +8,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 from threading import Event
+from time import monotonic, sleep
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -1470,6 +1471,82 @@ class ReconcilerPassTest(unittest.TestCase):
                 child.kill()
         self.assertTrue(lock.exists())
         self.assertEqual(reconciler.run(Event(), once=True)["errors"], [])
+
+    @unittest.skipUnless(os.name == "nt", "Windows launcher and job lifetime")
+    def test_windows_launcher_stops_process_tree_and_allows_immediate_restart(self):
+        from phalanx.windows_reconciler import close, open_process, wait
+
+        state = self.root / "state"
+        log = self.root / "passes.log"
+        ready = self.root / "processes.json"
+        worker = self.root / "worker.py"
+        worker.write_text(
+            """
+import json, os, subprocess, sys
+from pathlib import Path
+from threading import Event
+from phalanx.reconciler import Reconciler
+
+state, log, ready = map(Path, sys.argv[1:])
+reconciler = Reconciler({}, state, None, github_token="fixture")
+
+def run_pass():
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
+    reconciler.pass_receipt.heartbeat()
+    pending = ready.with_suffix(".tmp")
+    pending.write_text(json.dumps([os.getpid(), child.pid]))
+    pending.replace(ready)
+    return {"errors": []}
+
+reconciler.run_pass = run_pass
+reconciler.run(Event(), log=log)
+""", encoding="utf-8")
+        launcher = self.root / "launcher.py"
+        launcher.write_text(
+            "import subprocess, sys\n"
+            "from phalanx.windows_reconciler import contain_reconciler\n"
+            "contain_reconciler()\n"
+            "raise SystemExit(subprocess.call(sys.argv[1:]))\n", encoding="utf-8")
+        python = sys._base_executable
+        launch = [python, str(launcher), sys.executable, str(worker), str(state), str(log), str(ready)]
+        wrapper = self.root / "scheduled.cmd"
+        wrapper.write_text(f"@{subprocess.list2cmdline(launch)}\n", encoding="utf-8")
+        commands = (launch, [os.environ["COMSPEC"], "/d", "/c", str(wrapper)], launch)
+        for index, command in enumerate(commands):
+            with self.subTest(launch_number=index + 1):
+                ready.unlink(missing_ok=True)
+                cutoff = datetime.now(UTC)
+                with subprocess.Popen(command) as parent:
+                    handles = []
+                    try:
+                        deadline = monotonic() + WAIT_SECONDS
+                        while not ready.exists() and parent.poll() is None and monotonic() < deadline:
+                            sleep(0.05)
+                        worker_pid, child_pid = json.loads(ready.read_text())
+                        for pid in (worker_pid, child_pid):
+                            handle = open_process(0x100000, False, pid)
+                            self.assertTrue(handle, f"Could not open PID {pid}")
+                            handles.append(handle)
+                        # A live orphan would hold the lock even if the configured log is unusable.
+                        contender = Reconciler({}, state, None, github_token="fixture")
+                        revision = json.loads((state / "reconciler-status.json").read_text())["client"]["fingerprint"]
+                        with self.assertRaisesRegex(ReconcilerError, f"PID {worker_pid}.*{revision}"):
+                            contender.run(Event(), log=self.root)
+                        status = reconcile_status(state, since=cutoff)
+                        while not status["ok"] and monotonic() < deadline:
+                            sleep(0.05)
+                            status = reconcile_status(state, since=cutoff)
+                        self.assertTrue(status["ok"], status["errors"])
+                        parent.kill()
+                        for handle in handles:
+                            self.assertEqual(wait(handle, WAIT_SECONDS * 1000), 0)
+                        with try_file_lock(state / "reconciler.lock") as unlocked:
+                            self.assertTrue(unlocked)
+                        log.unlink()
+                    finally:
+                        parent.kill()
+                        for handle in handles:
+                            close(handle)
 
     def test_the_owner_hears_about_each_flag_once(self):
         api = FakeAPI([], {})

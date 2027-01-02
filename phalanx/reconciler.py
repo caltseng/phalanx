@@ -5,7 +5,7 @@ flags from what it posts; it also keeps deduplicated flaky-test suspicion flags 
 Local check results are reported, never gated on.
 """
 
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, redirect_stderr, redirect_stdout
 from datetime import UTC, datetime
 from functools import partial
 import json
@@ -34,7 +34,9 @@ from .local_checks import CheckCommandError, run_check
 from .muster import direct_config, resolve_home
 from .json_utils import print_json, unique_object
 from .priority import foreground_priority
-from .reconciler_status import LIVE_LOCK, STATE_LOCK, PassReceipt, reconcile_status, timestamp
+from .reconciler_status import (
+    LIVE_LOCK, STATE_LOCK, PassReceipt, holder_description, reconcile_status, timestamp,
+)
 from .tool_path import distrust_writer_directories
 from .transitions import item_branch
 from .validation import Phase, PreOutcome
@@ -727,7 +729,7 @@ class Reconciler:
         if failures:
             raise ReconcilerError(f"notify_command failed: {'; '.join(failures)}")
 
-    def run(self, stop, interval=PASS_SECONDS, once=False):
+    def run(self, stop, interval=PASS_SECONDS, once=False, log=None):
         """Run passes while holding the state directory, so no other reconciler removes its scratch."""
         foreground_priority()
         with ExitStack() as stack:
@@ -738,14 +740,20 @@ class Reconciler:
                 raise ReconcilerError(f"Cannot lock the reconciler state directory: {error}") from None
             if not held:
                 raise ReconcilerError(f"Another reconciler is using {self.state}; state lock held. "
+                                      f"{holder_description(self.state)} "
                                       "Run reconcile --status from the intended client before restarting.")
+            receipt = PassReceipt(self.state)
             if not once:
                 try:
-                    self.pass_receipt = PassReceipt(self.state)
                     stack.enter_context(wait_file_lock(self.state / LIVE_LOCK, timeout=2))
+                    self.pass_receipt = receipt
                 except OSError as error:
                     raise ReconcilerError(f"Cannot publish reconciler liveness: {error}") from error
             try:
+                if log is not None:
+                    output = stack.enter_context(log.open("a", encoding="utf-8", buffering=1))
+                    stack.enter_context(redirect_stdout(output))
+                    stack.enter_context(redirect_stderr(output))
                 return self._run(stop, interval, once)
             finally:
                 self.pass_receipt = None
@@ -782,18 +790,29 @@ def configure_reconcile_parser(parser):
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--once", action="store_true", help="run one pass and exit")
     mode.add_argument("--status", action="store_true", help="verify the live reconciler and its latest pass")
+    mode.add_argument("--restart", action="store_true", help="restart and verify a configured Windows task")
+    parser.add_argument("--log", type=Path, help="private pass log opened after acquiring the state lock")
     parser.add_argument("--since", type=timestamp, help="with --status, require a process started after this timestamp")
     parser.add_argument("--windows-task", help="with --status, also check the named Windows scheduled task")
 
 
 def run_reconcile(args):
-    if args.status:
+    if args.status or args.restart:
         state = args.state
         if state is None:
             if args.config is not None:
                 raise ReconcilerError("Pass --state with an explicit --config")
             state = resolve_home(args.home) / "reconciler"
-        result = reconcile_status(state.resolve(), since=args.since, windows_task=args.windows_task)
+        if args.log is not None:
+            raise ReconcilerError("--log applies only when running the reconciler")
+        if args.restart:
+            if not args.windows_task or args.since is not None:
+                raise ReconcilerError("--restart requires --windows-task and sets its own cutoff")
+            from .reconciler_status import restart_windows_task
+
+            result = restart_windows_task(state.resolve(), args.windows_task)
+        else:
+            result = reconcile_status(state.resolve(), since=args.since, windows_task=args.windows_task)
         print_json(result)
         return 0 if result["ok"] else 1
     if args.since is not None or args.windows_task is not None:
@@ -804,19 +823,29 @@ def run_reconcile(args):
             args.state = home / "reconciler"
     if args.state is None:
         raise ReconcilerError("Pass --state with an explicit --config")
-    config = load_reconciler_config(args.config)
-    github_token = os.environ.get("PHALANX_GITHUB_TOKEN")
-    if not github_token:
-        raise ReconcilerError("Set PHALANX_GITHUB_TOKEN for the reconciler")
-    runner_token = os.environ.get("PHALANX_RUNNER_TOKEN")
-    if not runner_token:
-        raise ReconcilerError("Set PHALANX_RUNNER_TOKEN for the reconciler")
-    reconciler = Reconciler(config, args.state, APIClient(config["base_url"], runner_token),
-                            github_token=github_token, notify=command_notifier(config.get("notify_command")),
-                            config_path=args.config)
     try:
-        result = reconciler.run(threading.Event(), once=args.once)
+        config = load_reconciler_config(args.config)
+        github_token = os.environ.get("PHALANX_GITHUB_TOKEN")
+        if not github_token:
+            raise ReconcilerError("Set PHALANX_GITHUB_TOKEN for the reconciler")
+        runner_token = os.environ.get("PHALANX_RUNNER_TOKEN")
+        if not runner_token:
+            raise ReconcilerError("Set PHALANX_RUNNER_TOKEN for the reconciler")
+        reconciler = Reconciler(config, args.state, APIClient(config["base_url"], runner_token),
+                                github_token=github_token, notify=command_notifier(config.get("notify_command")),
+                                config_path=args.config)
+        result = reconciler.run(threading.Event(), once=args.once, log=args.log)
     except KeyboardInterrupt:
         print("reconciler stopped", file=sys.stderr)
         return 0
+    except (OSError, ReconcilerError) as error:
+        if args.log is not None:
+            # Task Scheduler can discard stderr. Keep startup errors available independently
+            # of the pass log, which can itself be locked or inaccessible.
+            try:
+                with (args.state / "reconciler-startup-errors.log").open("a", encoding="utf-8") as output:
+                    print(f"{datetime.now(UTC).isoformat()} {error}", file=output)
+            except OSError as diagnostic_error:
+                print(f"Cannot record reconciler startup error: {diagnostic_error}", file=sys.stderr)
+        raise
     return 1 if result["errors"] else 0
