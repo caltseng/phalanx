@@ -576,12 +576,14 @@ class ClaudeCodeCaptainTest(ShiftFixture, unittest.TestCase):
         self.assertFalse(claude_code.kickoff_path(launch["worktree"]).exists())
         with self.assertRaisesRegex(ShiftError, "not found"):
             run(config={"claude_code": ["missing-claude"]})
-        hang = self.fake_client("time.sleep(30)")
-        with mock.patch.object(claude_code, "BACKGROUND_TIMEOUT_SECONDS", 2):
-            self.assertEqual(run(config={"claude_code": hang})["status"], "pending")
-        count = len(self.starts())
-        self.assertEqual(run(config={"claude_code": hang})["status"], "pending")
-        self.assertEqual(len(self.starts()), count)
+        for body in ("time.sleep(30)", "sys.exit(1)", "print('started')"):
+            with self.subTest(body=body):
+                client = self.fake_client(body)
+                with mock.patch.object(claude_code, "BACKGROUND_TIMEOUT_SECONDS", 2):
+                    self.assertEqual(run(config={"claude_code": client}, restart=True)["status"], "pending")
+                count = len(self.starts())
+                self.assertEqual(run(config={"claude_code": client})["status"], "pending")
+                self.assertEqual(len(self.starts()), count)
 
     def test_app_captain_takes_over_a_terminal_captain_with_its_writer(self):
         config, terminal, item, launch, run = self.reserve("terminal")

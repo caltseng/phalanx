@@ -36,7 +36,8 @@ APP_LINK = re.compile(rf"claude://claude\.ai/(?:[A-Za-z0-9_-]+/)*(local_{NATIVE_
 APP_TITLE_LIMIT = 59
 # The claude_code_launch choices that start writers with the app's session tool.
 APP_LAUNCH = ("app", "app-or-terminal")
-BACKGROUND_TIMEOUT_SECONDS = 90
+# Claude Code itself waits about two minutes for a slow background service.
+BACKGROUND_TIMEOUT_SECONDS = 150
 BACKGROUND_ID = re.compile(r"claude attach ([0-9a-f]+)")
 APP_BACKGROUND = (
     "Phalanx is a work queue. This session is the writer for one Phalanx work item, and its folder is the Git "
@@ -312,9 +313,12 @@ def start_background(argv, cwd):
         output.seek(0)
         text = output.read().decode("utf-8", errors="replace").strip()
     match = BACKGROUND_ID.search(text)
-    if result.returncode and not match:
-        raise ShiftError(f"Claude Code did not start a background session: {text[-500:] or 'no output'}")
-    return match.group(1) if match else None
+    if match:
+        return match.group(1)
+    # A client that was killed or crashed explains nothing and may already have handed the session over.
+    if text and 0 < result.returncode < 256:
+        raise ShiftError(f"Claude Code did not start a background session: {text[-500:]}")
+    return None
 
 
 def inventory(directories, home=None):

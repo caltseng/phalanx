@@ -325,11 +325,12 @@ repository is refused, as under [Folder trust](#folder-trust).
 
 **Limits:**
 
-- The sessions run under Claude Code's background service, which supplies their environment. Variables
-  and `PATH` changes in the shell that starts a later writer don't reach it.
+- The sessions run under Claude Code's background service, which supplies most of their environment.
+  `PATH` comes from the start command, but other variables set there may not reach the writer.
 - Shutdown stops the sessions. A session that has finished its turn and been unattached for an hour
-  may have its process stopped. Both keep the conversation: attach to it, or run
-  `claude --resume <session UUID> --bg "<message>"` in the worktree. Never start a second writer for it.
+  may have its process stopped. Both keep the conversation, and the owner continues it with
+  `claude attach <background_id>`. Don't use `claude --resume <session UUID> --bg`: if the session is
+  still running, it starts a copy in the same worktree.
 - `claude stop <background_id>` stops a writer and keeps its worktree. Don't use `claude rm` or delete a
   writer in `claude agents` before the [cleanup checks](../phalanx/prompts/cleanup.md#creator-owned-cleanup)
   pass: Claude Code documents that deletion can remove a session's worktree.
