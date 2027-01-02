@@ -118,6 +118,42 @@ class ClaudeCloseTest(ShiftRepositoryFixture, SharedServerFixture, unittest.Test
         time.sleep(0.5)
         self.assertIsNone(process.poll())
 
+    @unittest.skipUnless(os.name == "nt", "Windows consoles")
+    def test_windows_terminal_window_must_hold_only_this_console(self):
+        from phalanx import windows_console
+
+        terminal, console = 10, 11
+        classes = {terminal: windows_console.TERMINAL, console: windows_console.PSEUDO,
+                   12: windows_console.PSEUDO, 20: windows_console.TERMINAL, 21: windows_console.PSEUDO}
+        owners = {console: terminal, 12: terminal, 21: 20}
+
+        def inspect(windows, counts="1 1", listed=True):
+            user, kernel = mock.Mock(), mock.Mock()
+            user.GetClassNameW.side_effect = lambda window, name, _: setattr(name, "value", classes[window])
+            user.GetAncestor.side_effect = lambda window, _: owners.get(window, window)
+            user.EnumWindows.side_effect = lambda visit, _: [visit(window, 0) for window in windows] and listed
+            kernel.GetConsoleWindow.return_value = console
+            kernel.GetConsoleProcessList.side_effect = lambda members, _: members.__setitem__(0, CLIENT_PID) or 1
+            with mock.patch.object(windows_console.subprocess, "run", return_value=mock.Mock(stdout=counts)):
+                return windows_console.inspect(user, kernel, CLIENT_PID)
+
+        alone = inspect([terminal, console, 20, 21])
+        self.assertNotIn("reason", alone)
+        self.assertEqual((alone["window"], alone["processes"]), (terminal, [CLIENT_PID]))
+        # A zoomed pane leaves one visible tab and pane, but its neighbor's console is still there.
+        for doubt in (inspect([terminal, console, 12]), inspect([terminal, console], listed=False),
+                      inspect([terminal, console], "2 1"), inspect([terminal, console], "1 2"),
+                      inspect([terminal, console], "")):
+            self.assertIn("tabs", doubt["reason"])
+
+    def test_session_resumed_after_the_process_list_is_not_recorded_as_ended(self):
+        self.finished()
+        self.client()
+        with mock.patch.object(claude_close, "processes", side_effect=[{}, self.running]):
+            result = self.sweep()
+        self.assertIn("changed during its checks", result["kept_open"][0]["reason"])
+        self.assertIsNone(self.record())
+
     def test_only_this_sessions_own_processes_may_share_its_window(self):
         running = {1: (0, "explorer"), 2: (1, "my shell"), 3: (2, f"launcher claude --session-id {SESSION}"),
                    4: (3, f"claude --session-id {SESSION}"), 5: (4, "tool"), 6: (5, "helper"), 7: (2, "other tab")}

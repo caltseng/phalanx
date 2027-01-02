@@ -16,7 +16,7 @@ PSEUDO = "PseudoConsoleWindow"
 TERMINAL = "CASCADIA_HOSTING_WINDOW_CLASS"
 GA_ROOTOWNER = 3
 WM_CLOSE = 0x0010
-# A tab that has not been shown may have no hidden console window, so count the tabs and panes themselves.
+# A second opinion on the hidden windows. It can't stand alone: a zoomed pane hides its neighbors from it.
 COUNT = (
     "$ErrorActionPreference='Stop'; Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes; "
     "$w=[Windows.Automation.AutomationElement]::FromHandle([IntPtr]{window}); "
@@ -45,6 +45,19 @@ def _class(user, window):
     return name.value
 
 
+def _consoles(user, terminal):
+    """Return the hidden console windows of every tab and pane in a terminal window, shown or not."""
+    found = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def visit(window, _):
+        if _class(user, window) == PSEUDO and user.GetAncestor(window, GA_ROOTOWNER) == terminal:
+            found.append(window)
+        return True
+
+    return found if user.EnumWindows(visit, 0) else None
+
+
 def inspect(user, kernel, pid):
     """Return the window showing that process and every process in its console, or why there is no single one."""
     kernel.FreeConsole()
@@ -66,6 +79,8 @@ def inspect(user, kernel, pid):
         return found
     if kinds != (PSEUDO, TERMINAL):
         return {**found, "reason": f"it is not shown in a recognized terminal window ({kinds[0]}, {kinds[1]})"}
+    if _consoles(user, owner) != [console]:
+        return {**found, "reason": "its terminal window has other tabs or panes"}
     try:
         result = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
                                  COUNT.replace("{window}", str(owner))], stdin=subprocess.DEVNULL,
@@ -74,7 +89,7 @@ def inspect(user, kernel, pid):
     except (OSError, ValueError, subprocess.SubprocessError):
         return {**found, "reason": "the tabs in its terminal window could not be counted"}
     if (tabs, panes) != (1, 1):
-        return {**found, "reason": f"its terminal window has {tabs} tabs and {panes} visible panes, not one of each"}
+        return {**found, "reason": "its terminal window has other tabs or panes"}
     return found
 
 

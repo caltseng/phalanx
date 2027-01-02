@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 import json
 import os
 from pathlib import Path
+from random import shuffle
 import signal
 import subprocess
 import sys
@@ -203,12 +204,12 @@ def _close(api, config, charter, row, by, running, now):
         raise KeepOpen(checked["reason"], record=True)
     if in_app:
         raise KeepOpen(APP_REASON, record=True)
-    if entry is None:
-        return "The Claude Code session had already ended; its transcript and worktree are kept"
     # The checks above take time, so confirm that nothing started meanwhile.
     running = processes()
     fresh = _idle_client(session_id, running, now)
-    if fresh is None or (fresh["pid"], fresh["statusUpdatedAt"]) != (entry["pid"], entry["statusUpdatedAt"]):
+    if entry is None and fresh is None:
+        return "The Claude Code session had already ended; its transcript and worktree are kept"
+    if entry is None or fresh is None or (fresh["pid"], fresh["statusUpdatedAt"]) != (entry["pid"], entry["statusUpdatedAt"]):
         raise KeepOpen("The session changed during its checks")
     if kind[0] == "bg":
         _stop_background(session_id, entry, config.get("claude_code") or ["claude"])
@@ -226,7 +227,9 @@ def _ended_writers(api, captain_id):
     for earlier in cleanup_handoff(api, captain_id)["predecessor_cleanup"]:
         if earlier["state"] == "native_authority_required" and earlier["creator_session"].startswith(prefix):
             rows += earlier["ended_writers"]
-    # Sessions that were never blocked go first, so a stuck one can't hold up the rest.
+    # Sessions that were never blocked go first, then the blocked ones in a new order each time, so
+    # stuck ones can't hold up the rest when a pass runs out of time.
+    shuffle(rows)
     rows.sort(key=lambda row: bool(row["archive_outcome"]))
     return captain["session_ref"].removeprefix(prefix), rows
 

@@ -154,7 +154,8 @@ Run on Windows with Claude Code 2.1.356 and Windows Terminal, in disposable work
 | Close request to the window of an idle terminal session started through a launcher script | The client, launcher and client record were gone within a second; transcript and worktree kept |
 | Same request without naming the launcher | Refused: the window ran another program |
 | Inspecting a Claude session in the desktop app's own terminal pane | Refused: not a recognized terminal window |
-| `claude stop` on an idle background session | Process and client record gone; conversation, transcript and worktree kept. A second stop also succeeded |
+| Listing the consoles of a window with a split tab and a second tab that was never shown | All three were found; the close check refuses that window |
+| `claude stop` on an idle background session, whose command line named its full session ID | Process and client record gone; conversation, transcript and worktree kept. A second stop also succeeded |
 | Archiving a desktop app session at a disposable worktree | **Not run.** The app refused to start a session in another folder from a turn its user didn't begin |
 
 The app's archive tool says that it cleans up the session's worktree by default and can delete ignored

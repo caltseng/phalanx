@@ -468,7 +468,9 @@ folder is a Phalanx worktree. Turn off **Auto-archive sessions after PR merge or
 
 Once a finished app writer's work is saved, the next wake shows this limit once in `kept_open` and
 records it. It isn't flagged or shown again, and the session stays in the app's list. You can archive
-it yourself if losing its worktree, including ignored files, is acceptable.
+it yourself if losing its worktree, including ignored files, is acceptable. Then have the Captain run
+`phx shift archive-check --session <ID> --by <its native session ID> --native-archived "<evidence>"`,
+or that writer still counts as pending cleanup.
 
 The app also archives finished side sessions along with the session that started them. So don't
 archive an app Captain while writers it started are still listed.
