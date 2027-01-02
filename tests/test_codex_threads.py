@@ -148,7 +148,11 @@ class CodexSocketTest(unittest.TestCase):
     def test_readiness_uses_websocket_handshake_and_reconnects(self):
         from websockets.sync.server import unix_serve
 
-        calls = []
+        calls, peers, peer_process = [], [], codex_install.peer_process
+
+        def inspect(client):
+            peers.append(peer_process(client))
+            return peers[-1]
 
         def handle(conn):
             for raw in conn:
@@ -169,18 +173,16 @@ class CodexSocketTest(unittest.TestCase):
                 thread = Thread(target=server.serve_forever, daemon=True)
                 thread.start()
                 try:
-                    for _ in range(2):
-                        self.assertEqual(codex_threads.readiness(socket_path=path), {
-                            "app_server": "reachable", "windows_sandbox": "ready", "blocker": None})
-                    if os.name == "nt":
-                        with codex_threads.AppServer(None, 5, socket_path=path) as client:
-                            self.assertEqual(codex_install.peer_process(client),
-                                             codex_install.process_image(os.getpid()))
-                        del calls[-2:]
+                    with mock.patch.object(codex_install, "peer_process", inspect):
+                        for _ in range(2):
+                            self.assertEqual(codex_threads.readiness(socket_path=path), {
+                                "app_server": "reachable", "windows_sandbox": "ready", "blocker": None})
                 finally:
                     server.shutdown()
                     thread.join(2)
         self.assertEqual(calls, ["initialize", "initialized", "windowsSandbox/readiness"] * 2)
+        # This process serves the fixture socket.
+        self.assertEqual(peers, [codex_install.process_image(os.getpid()) if os.name == "nt" else None] * 2)
 
 
 class CodexThreadTest(unittest.TestCase):
