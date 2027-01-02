@@ -558,6 +558,24 @@ class GitHubClient:
             pass
         raise GitHubError(operation, "invalid target branch response")
 
+    def get_recent_first_parents(self, branch: str) -> tuple[str, ...]:
+        """The branch's own commits, newest first, as far as the 100 most recent commits reach."""
+        operation = "list target branch commits"
+        sha = self.get_branch_tip(branch)
+        data, _ = self._request(operation, "GET", f"{self._repo_url}/commits?sha={sha}&per_page=100")
+        try:
+            parents = {row["sha"]: [parent["sha"] for parent in row["parents"]] for row in data}
+        except (KeyError, TypeError):
+            raise GitHubError(operation, "invalid commit list response") from None
+        if sha not in parents:
+            raise GitHubError(operation, "commit list omits the branch tip")
+        history = []
+        while sha in parents:
+            history.append(sha)
+            # Popping also ends a malformed cyclic history.
+            sha = next(iter(parents.pop(sha)), None)
+        return tuple(history)
+
     def _commit_object(self, sha: str, operation: str) -> dict:
         if not _SHA.fullmatch(sha):
             raise ValueError("a full commit SHA is required")

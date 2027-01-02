@@ -239,7 +239,7 @@ Every other [merge decision](#merge-decision-before-auto-merge) gate still appli
 Required CI on the target branch after each merge is the safety net, not a merge gate.
 Name that check in the repository's [`post_merge_check`](direct-sessions.md#github-reconciliation).
 If it fails, `deployment_failed` names the merge commit and check; the Captain promptly
-admits a fix or revert.
+admits a fix or revert. The flag clears once a later commit on that branch passes.
 
 ## Bounded performance work
 

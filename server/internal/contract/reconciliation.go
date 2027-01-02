@@ -24,6 +24,8 @@ type Deployment struct {
 	Commit    string `json:"commit"`
 	CheckName string `json:"check_name"`
 	State     string `json:"state"`
+	// RecoveredBy is the later base-branch commit whose pass ended this commit's failure.
+	RecoveredBy *string `json:"recovered_by,omitempty"`
 }
 
 type Observation struct {
@@ -156,7 +158,8 @@ func (v *validator) deployment(value any, at []any) *Deployment {
 	if value, exists := v.required(body, "state", at); exists {
 		result.State = v.choice(value, location(at, "state"), []string{"pending", "failed", "deployed", "disabled"})
 	}
-	v.extras(ObjectKeys(value), []string{"commit", "check_name", "state"}, at)
+	result.RecoveredBy = v.optionalPattern(body, "recovered_by", at, sha)
+	v.extras(ObjectKeys(value), []string{"commit", "check_name", "state", "recovered_by"}, at)
 	return result
 }
 
@@ -208,6 +211,9 @@ func ValidateObservation(value any, keys []string) (Observation, []Issue) {
 		case result.Deployment != nil && (result.PR == nil || !result.PR.Merged ||
 			result.PR.BaseRef != *result.TargetBase || result.PR.MergeCommit == nil || *result.PR.MergeCommit != result.Deployment.Commit):
 			message = "Deployment describes the merge commit of a PR merged into its target"
+		case result.Deployment != nil && result.Deployment.RecoveredBy != nil &&
+			(result.Deployment.State != "deployed" || *result.Deployment.RecoveredBy == result.Deployment.Commit):
+			message = "recovered_by names a later commit that ended a failed deployment"
 		}
 		if message != "" {
 			v.valueError(at, message)
