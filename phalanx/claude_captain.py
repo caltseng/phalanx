@@ -172,14 +172,27 @@ def _unless_parent_is_back(parent):
             f"`heartbeat_at` later than {datetime.now(UTC).isoformat()} and no `handoff_note`, don't register: stop and tell the owner.")
 
 
+# (least `next_wake.minutes`, schedule), slowest first. Claude Code runs every schedule except */5 late
+# by up to half its period, so each one must still fire before the server calls the Captain stale.
+WAKE_TIMERS = ((60, "*/30 * * * *"), (30, "*/20 * * * *"), (0, "*/5 * * * *"))
+WAKE_TIMER_RULE = (
+    "Keep exactly one recurring `CronCreate` wake task, starting with `*/5 * * * *`. On each wake, match "
+    "its schedule to `next_wake.minutes`: "
+    + ", ".join(f"{least} or more `{cron}`" for least, cron in WAKE_TIMERS if least)
+    + ", otherwise `*/5 * * * *`. Return to `*/5 * * * *` as soon as `shift wake` calls for it, and in any turn that takes in "
+    "new work, launches a writer, starts a handoff or can't complete its wake; slow down only at the end of a wake. To change it, create the new task, confirm it in `CronList`, then "
+    "delete the old one; if creation fails, keep the old one. Check `CronList` on every wake: create a missing task "
+    "and delete extras. Once your shift has ended and its cleanup is done, delete the task and don't recreate it. Put this paragraph in the task's prompt.")
+
+
 def _kickoff(command, session_id, parent):
     start = f"phx shift start --session-ref {session_id or '<your native session ID>'}"
     lineage = (f"You replace Captain {parent}. {_unless_parent_is_back(parent)}" if parent
                else "You have no predecessor, so register without `--parent`.")
     return (f"You are a Phalanx Captain in this visible Claude Code session. In this chat, `phx shift` means "
             f"`{command}`. Run `phx shift prompt captain` and follow First wake; register with "
-            f"`{start}{f' --parent {parent}' if parent else ''}`. {lineage} Schedule your wakes with a recurring "
-            "`CronCreate` task (`*/5 * * * *`).\n\nOther live Captains, including those on other runtimes, keep "
+            f"`{start}{f' --parent {parent}' if parent else ''}`. {lineage}\n\n{WAKE_TIMER_RULE}\n\n"
+            "Other live Captains, including those on other runtimes, keep "
             "their own registrations, writers and worktrees. Never stop, adopt or change them.\n")
 
 
@@ -187,9 +200,10 @@ def _handoff_kickoff(kickoff, session_id):
     """Complete the `shift handoff` kickoff with what only a Claude Code successor needs."""
     identity = (f"Your native session ID is {session_id}." if session_id
                 else "Your native session ID is the value of CLAUDE_CODE_SESSION_ID.")
-    return (f"{identity} Before you register, schedule your own wakes with a recurring `CronCreate` task "
-            "(`*/5 * * * *`). Then check your predecessor with `phx shift status --captain <its Captain ID>`: if it "
+    return (f"{identity} Before you register, schedule your own wakes as described below. "
+            "Then check your predecessor with `phx shift status --captain <its Captain ID>`: if it "
             "already has another successor that hasn't ended, don't register; stop and tell the owner.\n\n"
+            f"{WAKE_TIMER_RULE}\n\n"
             + (kickoff.replace("<your native session ID>", session_id) if session_id else kickoff))
 
 
@@ -199,8 +213,9 @@ def _resume_text(command, parent=None):
             "`phx shift status` first. If your registration has ended, or has a successor and no `handoff_note`, stop and "
             "tell the owner. "
             f"If you never registered, follow First wake in `phx shift prompt captain`{lineage} If you did register, keep your "
-            "registration and don't run `phx shift start` again. Then check `CronList`, recreate your recurring "
-            "wake only if it is missing, and run your wake now. If you are `ending`, finish *Ending a shift*.\n")
+            "registration and don't run `phx shift start` again. Then check `CronList`, restore your "
+            "recurring wake as described below, and run your wake now. If you are `ending`, finish *Ending a shift*.\n\n"
+            f"{WAKE_TIMER_RULE}\n")
 
 
 def _prompt(session_id, path):
@@ -373,8 +388,8 @@ def _keep_app(api, config, record_path, record, registered, rows, charter_revisi
     message = (f"Check `phx shift status --captain {captain_id}` using this session's shift config. "
                "If the API is unavailable, the shift has ended, an owner stop applies, a successor exists while you have no "
                "`handoff_note`, or you're waiting for approval or already working, stop this recovery turn. Otherwise keep "
-               "this Captain registration and its writer bindings. Check CronList, restore the recurring "
-               "wake only if missing, and run the wake now. If ending, finish the existing handoff.")
+               "this Captain registration and its writer bindings. Check CronList, keep exactly one recurring "
+               "wake (create `*/5 * * * *` if none is left), and run the wake now. If ending, finish the existing handoff.")
     if (app_session and app_refused is None and captain_id not in notices
             and (client == "running" or (client == "unknown" and last_event))):
         return {**found, "wake_candidate": {"heartbeat_at": row["heartbeat_at"], "message": message}}

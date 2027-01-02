@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 import json
 import os
 from pathlib import Path
+import re
 import sqlite3
 import sys
 from tempfile import TemporaryDirectory
@@ -159,6 +160,41 @@ class ClaudeCaptainSessionTest(ShiftFixture, unittest.TestCase):
         writer = self.api(f"/v1/operator/items/{item['id']}")["item"]["writer"]
         self.assertEqual((writer["id"], writer["captain_id"]), (reserved["writer"]["id"], other["id"]))
         self.assertTrue(Path(reserved["worktree"]).is_dir())
+
+    def test_every_wake_timer_fires_before_its_captain_goes_stale(self):
+        captain = self.register("timer-session")
+        slowest_first = [least for least, _ in claude_captain.WAKE_TIMERS]
+        self.assertEqual(slowest_first, sorted(slowest_first, reverse=True))
+        self.assertEqual(slowest_first[-1], 0)
+        guide = (Path(__file__).resolve().parents[1] / "docs" / "claude-code.md").read_text(encoding="utf-8")
+        rows = re.findall(r"^\| (?:Under )?(\d+)[^|]* \| `([^`]+)` \| (\d+) minutes \| (\d+) minutes \|$", guide, re.MULTILINE)
+        documented = {cron: (int(least), int(gap), int(window)) for least, cron, gap, window in rows}
+        self.assertEqual(len(documented), len(claude_captain.WAKE_TIMERS))
+        for least, cron in claude_captain.WAKE_TIMERS:
+            with self.subTest(cron=cron):
+                period = int(re.fullmatch(r"\*/(\d+) \* \* \* \*", cron)[1])
+                # Claude Code runs a recurring task late by up to half its period and at most 30 minutes, except */5.
+                gap = period + (0 if period == 5 else min(period / 2, 30))
+                # The shortest wait that selects this timer also gets the shortest window from the real server.
+                beat = shift.heartbeat(self.api, self.charter, captain["id"], wake=True, config=self.config,
+                                       next_wake_seconds=max(least, 5) * 60)["captain"]
+                window = (datetime.fromisoformat(beat["stale_at"])
+                          - datetime.fromisoformat(beat["heartbeat_at"])).total_seconds() / 60
+                self.assertLess(gap, window)
+                self.assertEqual(documented[cron], (least or 30, gap, window))
+
+    def test_every_captain_message_keeps_one_matched_wake_timer(self):
+        rule = claude_captain.WAKE_TIMER_RULE
+        for text in (claude_captain._kickoff("phx", "id", None), claude_captain._handoff_kickoff("k", "id"),
+                     claude_captain._resume_text("phx")):
+            self.assertEqual(text.count(rule), 1)
+        for _, cron in claude_captain.WAKE_TIMERS:
+            self.assertIn(f"`{cron}`", rule)
+        self.assertIn("exactly one", rule)
+        self.assertIn("`next_wake.minutes`", rule)
+        self.assertIn("Once your shift has ended", rule)
+        self.assertLess(rule.index("create the new task"), rule.index("confirm it in `CronList`"))
+        self.assertLess(rule.index("confirm it in `CronList`"), rule.index("delete the old one"))
 
     def test_owner_choice_of_browser_tools_wins(self):
         self.config["claude_code"] = [sys.executable, "--chrome"]
@@ -1076,7 +1112,7 @@ class AppKeeperTest(unittest.TestCase):
         self.assertIn(session_id, notice["recovery"])
         self.assertIn(self.app_link, notice["recovery"])
         self.assertIn(captain["id"], notice["recovery"])
-        self.assertIn("CronList", notice["recovery"])
+        self.assertIn("CronList, keep exactly one recurring wake", notice["recovery"])
         self.assertIn("writer bindings", notice["recovery"])
         self.assertIn(result["reopen_candidate"]["message"], notice["recovery"])
         self.popen.assert_not_called()

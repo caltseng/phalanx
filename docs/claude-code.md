@@ -136,23 +136,24 @@ that Captain's registration was removed from Phalanx, which otherwise shows as `
 
 Then, in the Captain session:
 
-1. Wake the Captain every 5 minutes from its own session, using one of:
-   - **Scheduled task:** ask the Captain to create a recurring `CronCreate` task with schedule
-     `*/5 * * * *` and the wake prompt. See [Scheduled wakes](#scheduled-wakes).
-   - **Sleep loop:** after each wake the Captain waits within its shell timeout, for example
-     `sleep 300` (PowerShell `Start-Sleep 300`), then runs the wake prompt. Use this when
-     scheduled tasks are unavailable, such as with `CLAUDE_CODE_DISABLE_CRON=1`.
+1. Wake the Captain from its own session, using one of:
+   - **Scheduled task:** the Captain keeps exactly one recurring `CronCreate` task, starting at
+     `*/5 * * * *`, and [matches it to the server's `next_wake`](#match-the-wake-timer). Its kickoff
+     includes these steps.
+   - **Sleep loop:** after each wake the Captain waits `next_wake.minutes`, in pieces that fit its
+     shell timeout, such as `sleep 300` (PowerShell `Start-Sleep 300`), then runs the wake prompt.
+     Use this when scheduled tasks are unavailable, such as with `CLAUDE_CODE_DISABLE_CRON=1`.
 2. Read `compaction_count` for the Captain's own ID from
    `shift claude-sessions --cwd <Captain directory>` when it heartbeats.
 
 ### Scheduled wakes
 
 The task belongs to the visible Captain session. Per the
-[Claude Code documentation](https://code.claude.com/docs/en/scheduled-tasks) (checked 2027-01-01):
+[Claude Code documentation](https://code.claude.com/docs/en/scheduled-tasks) (checked 2027-01-02):
 
 | Event | What happens to the wake |
 | --- | --- |
-| Session idle | `*/5 * * * *` runs 4 minutes 45 seconds after the previous run. |
+| Session idle | `*/5 * * * *` runs 4 minutes 45 seconds after the previous run. Any other recurring task runs late by up to half its period, and at most 30 minutes. |
 | Session busy | The wake waits for the current turn to end, then fires once, however many were due. |
 | Session closes | Wakes stop. |
 | `claude --resume` or `--continue` | Restores an unexpired recurring task, but not if the session was exited with **Exit and stop tasks**. Missed wakes aren't replayed; the next due one runs. |
@@ -161,6 +162,33 @@ The task belongs to the visible Captain session. Per the
 Captains normally [rotate](../phalanx/prompts/captain.md#authority-and-shift-lifetime) well before
 expiry, and each successor schedules its own wake. To keep a longer-lived session waking, cancel
 and recreate the task before it expires.
+
+### Match the wake timer
+
+The Captain prompt's [backoff](../phalanx/prompts/captain.md#authority-and-shift-lifetime) decides how
+long to wait. On each wake, the Captain matches its one task to `next_wake.minutes`:
+
+| `next_wake.minutes` | Schedule | Longest gap between wakes | Shortest stale window |
+| --- | --- | --- | --- |
+| Under 30 | `*/5 * * * *` | 5 minutes | 15 minutes |
+| 30–59 | `*/20 * * * *` | 30 minutes | 40 minutes |
+| 60 or more | `*/30 * * * *` | 45 minutes | 70 minutes |
+
+The longest gap is the period plus the lateness above. The
+[stale window](direct-path.md#captain-shifts-and-handoff) is the declared wake plus 10 minutes, and at
+least 15. A schedule as long as the wait itself would overrun it: `*/30` can leave 45 minutes between
+wakes, but a 30-minute wait allows only 40.
+
+- **Return to `*/5 * * * *`** as soon as `shift wake` returns under 30 minutes, because the shorter
+  stale window has already started. Also return in any turn that takes in new work, launches a writer,
+  starts a handoff or can't complete its wake, including during an outage.
+- **Slow down** only at the end of a wake.
+- **To change the schedule,** create the new task, confirm it in `CronList`, then delete the old one.
+  If creation fails, keep the old task and retry on the next wake.
+- **On every wake,** check `CronList`. Create a missing task and delete extras, such as one left by an
+  interrupted change.
+- **Once the shift has ended** and its cleanup is done, delete the task and don't recreate it.
+- **Put these steps in the task's prompt** so they survive compaction.
 
 ### Recover missed wakes
 
@@ -174,11 +202,11 @@ terminal:
 
 - **Terminal open:** answer any waiting permission prompt or let the running turn finish; a due
   wake then fires. If the session is idle and nothing fires, ask it to list its scheduled tasks
-  (`CronList`), recreate the wake if it is missing and run the wake prompt now.
+  (`CronList`), restore [one wake task](#match-the-wake-timer) and run the wake prompt now.
 - **Terminal closed:** rerun the [start command](#start-a-captain) with `--resume`. It reopens the
-  same session and tells it to keep its registration, check `CronList`, recreate the wake only if it
-  is missing and wake now. Restart a sleep loop the same way. While a registered successor is open,
-  `--resume` applies to the successor.
+  same session and tells it to keep its registration, check `CronList`, restore
+  [one wake task](#match-the-wake-timer) and wake now. Restart a sleep loop the same way. While a
+  registered successor is open, `--resume` applies to the successor.
 - **Session can't be resumed:** let the [scheduled keeper](#keep-it-running) start one successor, or
   follow the [keeper](../phalanx/prompts/keeper.md) recovery steps. Never start a second Captain while
   the first may still be running.
@@ -417,8 +445,9 @@ from what still needs a live pilot.
 2. Have it print `phx shift prompt captain` and follow it. It registers with the transcript UUID
    from its `CLAUDE_CODE_SESSION_ID`. `CLAUDE_CODE_HOST_SESSION_ID` is the app's local ID; don't
    register that one.
-3. It wakes itself every 5 minutes as described in [Scheduled wakes](#scheduled-wakes). Keep the
-   app running. Check `CronList` after reopening the app or the session.
+3. It wakes itself as described in [Scheduled wakes](#scheduled-wakes) and
+   [matches its timer](#match-the-wake-timer) to the server's `next_wake`. Keep the app running.
+   Check `CronList` after reopening the app or the session.
 
 To move from a live terminal Captain, run the ordinary
 [handoff](../phalanx/prompts/captain.md#ending-a-shift) there, give its `kickoff` to the new app
@@ -442,10 +471,10 @@ don't retry. A terminal Captain always gives the link.
 
 ### Recover an app Captain
 
-Use `claude_code_launch: "app"` in the Captain's shift config. Keep its five-minute session
-wake, run the OS keeper every ten minutes as the signed-in user, and set up an hourly **local
-Desktop scheduled task** on the Captain directory. Use the same shift command and Claude Code
-configuration directory for both. The scheduled task is a check on the existing Captain; it
+Use `claude_code_launch: "app"` in the Captain's shift config. Keep its own
+[session wake](#match-the-wake-timer), run the OS keeper every ten minutes as the signed-in user,
+and set up an hourly **local Desktop scheduled task** on the Captain directory. Use the
+same shift command and Claude Code configuration directory for both. The scheduled task is a check on the existing Captain; it
 never registers as a Captain itself.
 
 In the Captain's shift config, set `claude_code_app_captain` to an object with `session_id`
