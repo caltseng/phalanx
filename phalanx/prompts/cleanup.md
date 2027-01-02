@@ -51,6 +51,13 @@ This exception does not cover failed, cancelled, abandoned or replaced writers, 
 or other runtimes; their native end/stop rules still apply.
 It changes no execution state, writer release, authorization, preservation or refusal guard.
 
+**Claude Code completed writers:** each `phx shift wake` closes them and records the receipts, so
+don't stop, close or archive them yourself. Cleanup-only wakes run
+`phx shift claude-close --captain <retiring ID>` instead. Follow
+[Close finished writers](../../docs/claude-code.md#close-finished-writers) for `kept_open` reasons.
+The command covers only writers whose exact execution is `completed`; other sessions still follow
+the rules here. Never use `claude rm`, end the process yourself or close a window it refused.
+
 1. Verify the session's state and workspace scope, then immediately run
    `phx shift archive-check --session <ID> --by <your native session ID>`.
    A registered writer supplies its item and exact execution, even if the item was rerun.
@@ -71,7 +78,8 @@ It changes no execution state, writer release, authorization, preservation or re
    Git timeouts twice with backoff before recording a blocker; other failures aren't retried.
 2. If true and still eligible, call the runtime archive-session tool once. If the native
    operation also removes the direct Git worktree and cannot be scoped to the session alone,
-   skip it and record that capability gap ([Claude desktop app](../../docs/claude-code.md#archive)).
+   skip it and record that capability gap ([Claude desktop app](../../docs/claude-code.md#archive);
+   the close command records it for completed writers).
    Verify the returned session and outcome. On a missing
    or uncertain receipt, inspect the exact native session and reconcile with
    `phx shift archive-status --session <ID> --by <your native session ID>` before any retry;

@@ -264,9 +264,11 @@ func (tx *Tx) collectArchivedSessions(result map[string]bool, args []any) error 
 	return rows.Err()
 }
 
+// UnresolvedArchives leaves out sessions kept open by a known runtime limit, which needs no action.
 func (tx *Tx) UnresolvedArchives(limit int) ([]storage.UnresolvedArchive, error) {
 	rows, err := tx.conn.QueryContext(tx.ctx,
-		`SELECT session_id,outcome,reason,updated_at FROM session_archives WHERE outcome!=`+tx.text("archived")+` ORDER BY updated_at LIMIT ?`, limit)
+		`SELECT session_id,outcome,reason,updated_at FROM session_archives WHERE outcome!=`+tx.text("archived")+`
+		AND NOT (outcome=`+tx.text("blocked")+` AND reason LIKE ?) ORDER BY updated_at LIMIT ?`, storage.AppSessionKept+"%", limit)
 	if err != nil {
 		return nil, err
 	}

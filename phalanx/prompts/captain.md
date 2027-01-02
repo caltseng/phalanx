@@ -229,7 +229,8 @@ Retired: skip. Cleanup-only: follow *Retirement sweep* (`phx shift prompt cleanu
 
 Archive verified finished or obsolete writer and decision sessions without asking the owner:
 require a passing `archive-check` and no live or unfinished work. Follow *Creator-owned
-cleanup* in `phx shift prompt cleanup` for eligibility, preservation, checks, recording and refusals.
+cleanup* in `phx shift prompt cleanup` for eligibility, checks, recording and refusals.
+Claude wakes report `finished_writers`.
 
 ## Ending a shift
 
