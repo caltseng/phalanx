@@ -55,6 +55,8 @@ def required_flag_actions(flags, items, captain_id):
         if reference in linked or owner_cleanup_flag(flag) or flag.get("retained"):
             continue
         kind = flag["kind"]
+        if kind in {"deployed", "deployment_pending"}:
+            continue
         if kind.startswith(FLAG_PREFIX):
             instruction = "Run `phx shift prompt flaky-tests`; file or verify one open quarantine item via `phx shift prompt intake`."
         elif kind.startswith("checks_refresh_failed_"):
@@ -72,6 +74,9 @@ def required_flag_actions(flags, items, captain_id):
             if flag.get("session_id"):
                 instruction += (" Start with `phx shift archive-status --session <flag.session_id> --by <your native session ID>`; "
                                 "record cleanup or verified predecessor retention with `phx shift archive-result`.")
+        elif kind == "deployment_failed":
+            instruction = ("Inspect the named check on the named merge commit. Rerun it only for an infrastructure "
+                           "failure; otherwise admit a fix or revert now via `phx shift prompt intake`.")
         else:
             instruction = (f"Run `phx shift status --as-captain {captain_id}` and follow "
                            "`phx shift prompt captain` (Every wake); verify the signal and act on its recovery, "

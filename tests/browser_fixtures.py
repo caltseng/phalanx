@@ -202,14 +202,12 @@ def check_board_selection(page, origin):
     return "FAIL: " + "; ".join(failures) if failures else "PASS"
 
 
-def run_fixture(port, origin, name, width=800, height=600, *, header_only=False, selection=False, quarantine=None):
+def run_fixture(port, origin, name, width=800, height=600, *, header_only=False, selection=False):
     params = {}
     if header_only:
         params["header-only"] = "1"
     if selection:
         params["selection"] = "1"
-    if quarantine:
-        params["quarantine"] = quarantine
     fixture_url = f"{origin}/tests/{name}" + ("?" + urllib.parse.urlencode(params) if params else "")
     target_url = fixture_url if width == 800 and not params else "about:blank"
     request = urllib.request.Request(
@@ -286,15 +284,10 @@ def main(names, *, quarantined_only=False):
             time.sleep(0.1)
         port = int(port_text.split()[0])
         if quarantined_only:
-            for name in names or (FIXTURES[0], *QUARANTINED_FIXTURES):
-                if name == FIXTURES[0]:
-                    outcome = run_fixture(port, origin, name, 1920, quarantine="only")
-                    print(f"{name} (1920px, quarantine): {outcome}", flush=True)
-                    failures += outcome != "PASS: Staleness does not change collapsed rows"
-                else:
-                    outcome = run_fixture(port, origin, name)
-                    print(f"{name} (800px, quarantine): {outcome}", flush=True)
-                    failures += not outcome.startswith("PASS")
+            for name in names or QUARANTINED_FIXTURES:
+                outcome = run_fixture(port, origin, name)
+                print(f"{name} (800px, quarantine): {outcome}", flush=True)
+                failures += not outcome.startswith("PASS")
             return int(failures > 0)
         for name in names or FIXTURES:
             if not names and name in QUARANTINED_FIXTURES:
@@ -302,8 +295,7 @@ def main(names, *, quarantined_only=False):
                 continue
             viewports = BOARD_VIEWPORTS if name == "operator-board-fixture.html" else ((800, False),)
             for width, header_only in viewports:
-                quarantine = "skip" if name == FIXTURES[0] and width == 1920 else None
-                outcome = run_fixture(port, origin, name, width, header_only=header_only, quarantine=quarantine)
+                outcome = run_fixture(port, origin, name, width, header_only=header_only)
                 print(f"{name} ({width}px): {outcome}", flush=True)
                 failures += not outcome.startswith("PASS")
             if name == "operator-board-fixture.html":
@@ -326,6 +318,6 @@ if __name__ == "__main__":
     parser.add_argument("names", nargs="*")
     parser.add_argument("--quarantined-only", action="store_true")
     args = parser.parse_args()
-    if args.quarantined_only and not set(args.names) <= {FIXTURES[0], *QUARANTINED_FIXTURES}:
+    if args.quarantined_only and not set(args.names) <= set(QUARANTINED_FIXTURES):
         parser.error("--quarantined-only accepts only quarantined fixture names")
     sys.exit(main(args.names, quarantined_only=args.quarantined_only))

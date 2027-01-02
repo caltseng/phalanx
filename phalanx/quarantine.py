@@ -1,4 +1,4 @@
-"""Reconcile shared default-branch soak runs in workflow order."""
+"""Enroll quarantine monitors and reconcile shared default-branch soak runs in workflow order."""
 
 import io
 import json
@@ -6,11 +6,31 @@ import re
 import zipfile
 from datetime import datetime
 
-from .api_client import quote_segment
+from .api_client import APIError, quote_segment
 
 _ARTIFACT = re.compile(r"quarantine-soak-((?:ubuntu|windows|macos)-(?:latest|\d+(?:\.\d+)?)(?:-arm)?)-([1-9][0-9]{0,2})")
 _SHA = re.compile(r"[0-9a-f]{40}")
 _LIMIT = 1024 * 1024
+
+
+def enroll(api, route, body, path, *, key=None):
+    """Send `body` with the monitor JSON in `path`. The server owns monitor validation."""
+    try:
+        # Windows PowerShell writes UTF-8 files with a byte order mark.
+        monitor = json.loads(path.read_text(encoding="utf-8-sig"))
+    except ValueError as error:
+        raise ValueError(f"{path} is not valid UTF-8 JSON: {error}") from error
+    try:
+        return api(route, key=key, body={**body, "quarantine_monitor": monitor})
+    except APIError as error:
+        if error.status != 422:
+            raise
+        try:
+            problems = "\n".join(f"  {'.'.join(map(str, issue['loc'][1:]))}: {issue['msg']}"
+                                 for issue in json.loads(error.detail)["detail"])
+        except (KeyError, TypeError, ValueError):
+            raise error from None
+        raise ValueError(f"The server rejected the request; nothing was enrolled:\n{problems}") from error
 
 
 def batch_results(github, run_id):

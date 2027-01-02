@@ -13,13 +13,12 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
 import subprocess
 import uuid
 
 from .charter import ShiftError
 from .session_links import NATIVE_ID
-from .tool_path import refreshed_path
+from .tool_path import find_tool, tool_environment
 
 RUNTIME = "claude-code"
 # Fixed namespace so the same nonce always maps to the same session ID.
@@ -253,11 +252,8 @@ def carries(path, nonce):
 
 
 def writer_environment():
-    """Return this environment without Captain session markers and with newly installed tools on PATH."""
-    environment = {key: value for key, value in os.environ.items() if key not in SESSION_MARKERS}
-    if path := refreshed_path():
-        environment["PATH"] = path
-    return environment
+    """Return this environment without Captain session markers and with the host's trusted tool lookup."""
+    return {key: value for key, value in tool_environment().items() if key not in SESSION_MARKERS}
 
 
 def start(argv, cwd, terminal):
@@ -271,10 +267,10 @@ def start(argv, cwd, terminal):
     # A terminal launcher reports a missing client only in its own window, so check both first.
     found = {}
     for key, command in (("claude_code_terminal", terminal), ("claude_code", argv)):
-        found[key] = shutil.which(command[0], path=environment.get("PATH"))
+        found[key] = find_tool(command[0])
         if found[key] is None:
             raise ShiftError(f"Shift config {key} executable {command[0]!r} was not found on PATH; "
-                             "install it or correct the setting")
+                             "relative and writer-writable directories are ignored; install it or correct the setting")
     try:
         # Windows looks up a bare launcher name on the Captain's PATH, not the writer's.
         subprocess.Popen([found["claude_code_terminal"], *terminal[1:], *argv], cwd=cwd, env=environment, stdin=subprocess.DEVNULL,

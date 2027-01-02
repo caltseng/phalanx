@@ -1,41 +1,11 @@
 {
   "quarantined": [
     {
-      "test": "operator-board-fixture.html (1920px): Staleness does not change collapsed rows",
-      "item": "d677d621e7a3432794d184f1ab9e5252--quarantine-and-root-cause-flaky-test-sus",
-      "date": "2026-12-31",
-      "runners": ["windows-latest"],
-      "reenable": "Root cause fixed and merged; 20 consecutive fresh passes on windows-latest"
-    },
-    {
       "test": "operator-routes-fixture.html (800px)",
       "item": "adc5239c8a194334979c09074ee525e7--quarantine-and-root-cause-the-flaky-oper",
       "date": "2027-01-01",
       "runners": ["windows-latest"],
       "reenable": "Root cause fixed and merged; 20 consecutive fresh passes on windows-latest"
-    },
-    {
-      "test": "test_writer_delivery.WriterDeliveryTest.test_delivery_stop_waits_for_the_registered_writer_without_an_attempt",
-      "suite": "unittest",
-      "item": "ecf6be1f0e7748d6a10064796b2133a6--quarantine-and-root-cause-windows-sqlite",
-      "date": "2026-12-31",
-      "runners": ["windows-latest"],
-      "reenable": "18ab35991c00437fbe954ebb0afd084f--re-enable-the-windows-quarantined-store: fix merged and 20 consecutive fresh default-branch Windows passes (not reruns)"
-    },
-    {
-      "test": "test_writers.WriterCapacityTest.test_simultaneous_new_builds_obey_five_with_spare_total",
-      "suite": "unittest",
-      "item": "ecf6be1f0e7748d6a10064796b2133a6--quarantine-and-root-cause-windows-sqlite",
-      "date": "2026-12-31",
-      "runners": ["windows-latest"],
-      "reenable": "18ab35991c00437fbe954ebb0afd084f--re-enable-the-windows-quarantined-store: fix merged and 20 consecutive fresh default-branch Windows passes (not reruns)"
-    },
-    {
-      "test": "github.com/caltseng/phalanx/server/internal/httpapi::TestMaintenancePassDrainsPagesUnderReportLoad",
-      "item": "85a36c265eab43309933786fcda086f4--quarantine-and-root-cause-the-flaky-wind",
-      "date": "2026-12-31",
-      "runners": ["windows-latest"],
-      "reenable": "Follow-up a0382b262c244a60ba307e18d02fc2c4--re-enable-the-windows-quarantined-go-tes: root cause fixed and 20 consecutive fresh default-branch windows-latest runs with exact pass events, not reruns or skips"
     }
   ]
 }

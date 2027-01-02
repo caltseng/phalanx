@@ -5,7 +5,7 @@ import re
 import subprocess
 
 from .api_client import quote_segment as _q
-from .github import GitHubClient, github_repository
+from .github import GitHubClient, gh_cli_token, github_repository
 
 PULL_URL = re.compile(r"https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/([1-9][0-9]{0,9})/?")
 
@@ -18,12 +18,10 @@ def github_token():
     token = os.environ.get("PHALANX_GITHUB_TOKEN")
     if not token:
         try:
-            auth = subprocess.run(["gh", "auth", "token", "--hostname", "github.com"],
-                                  capture_output=True, text=True, timeout=10, check=True)
+            token = gh_cli_token()
         except (OSError, subprocess.SubprocessError) as error:
             raise ExternalDeliveryError(
                 "Sign in with gh or set PHALANX_GITHUB_TOKEN to verify the merged PR") from error
-        token = auth.stdout.strip()
     if not token:
         raise ExternalDeliveryError("GitHub authentication did not provide a token to verify the merged PR")
     return token

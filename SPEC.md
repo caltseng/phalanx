@@ -27,6 +27,9 @@ Operational detail lives in its canonical home:
 
 - [Removing obsolete Captain registrations](docs/api.md#removing-obsolete-captain-registrations)
   and [direct muster discovery](docs/configuration.md#direct-muster-discovery-and-status).
+- [Owner-directed Captain transfer](docs/direct-sessions.md#owner-directed-captain-transfer)
+  atomically ends an exact stale registration and moves open writer and intent coordination
+  to an exact live registration. The owner receipt is immutable and execution state stays intact.
 - [Deployment tooling and `deploy init`](docs/deployment.md),
   [local self-host services](docs/deployment.md#local-self-host-unsupported-for-production).
 
@@ -86,7 +89,7 @@ Operational detail lives in its canonical home:
   content never grants authority. See [safe scouting activation](docs/direct-path.md#periodic-github-issue-scouting).
   A Scout status read failure is reported without the upstream error body and does not
   block pickup of existing eligible work. Required status and writer admission checks still apply.
-- Optional `post_merge_check` observes deployment on the delivered merge commit for up to
+- Optional `post_merge_check` observes required CI or deployment on the delivered merge commit for up to
   24 hours, stopping on success. Pending/failed/deployed/missing are flags, not stages or
   delivery gates. Rechecks replace the latest signal; changed/removed config retires old
   signals without extra provider reads.
@@ -133,7 +136,8 @@ unavailable resolved model without guessing. Keep the footer exactly once and la
    one native session. Registration atomically enforces one open writer per execution and
    the persisted dispatch Building and Total limits across all repositories. Dispatch pause stops new admissions.
    A known local launch blocker reported by a bounded runtime readiness check excludes that Captain
-   from new reservations, leaving existing bindings and other eligible Captains available.
+   from new reservations, leaving existing bindings and other eligible Captains available. A native
+   execution failure after confirmation is recorded on the item and recovered in the same binding.
 3. The writer uses an isolated item worktree, reads repository instructions and performs
    its stage. `phx work` submits progress, result/evidence or a focused question using the
    credential in the item's Git directory. Never expose it in chat or commits.

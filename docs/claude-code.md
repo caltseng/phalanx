@@ -13,7 +13,8 @@ Set the shift config's `runtime` to `claude-code`. `session_workspace` is not ne
 
 - Optional `claude_code` is the Claude Code client argv that `shift claude-writer` starts.
   Default: `["claude"]`. Writer permission flags, such as `--permission-mode`, are the owner's
-  trust decision. On Windows, name a `.cmd` client by its bare name on `PATH`; `start` cannot run
+  trust decision. Name either client by its bare name on `PATH` or an absolute path; see
+  [host tools](host-tools.md). On Windows, name a `.cmd` client by its bare name on `PATH`; `start` cannot run
   one from a full path that contains spaces.
 - Optional `claude_code_terminal` is an argv prefix that opens a new visible terminal and runs
   the rest of its arguments in the current directory, such as `["cmd", "/c", "start", ""]` on
@@ -26,6 +27,8 @@ Set the shift config's `runtime` to `claude-code`. `session_workspace` is not ne
 
 Phalanx starts that terminal without the Captain's Claude Code session markers. On Windows it
 also adds `PATH` directories installed since the Captain started, so no wrapper script is needed.
+`PATH` leaves out the directories that [host tools](host-tools.md) never come from.
+On Windows, `cmd` in that terminal runs a program in the current directory only as `.\name`.
 A launcher that hands off to an already running terminal program may not pass this environment on.
 On macOS and Linux, restart the Captain if its `PATH` predates a new tool directory.
 
@@ -318,6 +321,20 @@ To move from a live terminal Captain, run the ordinary
 session and let it register with `--parent`. Set `claude_code_launch` once the app Captain is
 registered. Confirmed terminal writers keep their sessions, bindings and worktrees. Settle
 unconfirmed launches before the handoff; if one remains, either mode finds its session by nonce.
+
+### Open the dashboard
+
+On its first wake, including as a handoff successor, an app Captain shows Scribe in the app's
+browser pane without being asked:
+
+1. List the pane's open tabs (`tabs_context`). Reuse one already showing the dashboard or its
+   sign-in page; otherwise open status's `dashboard_url` unchanged with `preview_start`.
+2. Bring that tab forward with `show_pane`, if the app offers it.
+3. If the page asks for sign-in, tell the owner once and continue the wake. Never enter credentials,
+   sign in for the owner or put a token in the URL. The owner signs in directly in the pane.
+
+If the browser tools are missing, fail or are refused, give the owner the link and continue the wake;
+don't retry. A terminal Captain always gives the link.
 
 ### Recover an app Captain
 

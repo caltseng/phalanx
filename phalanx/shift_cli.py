@@ -2,15 +2,19 @@
 
 from argparse import SUPPRESS, ArgumentParser
 from datetime import UTC, datetime
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
+import re
 
 from . import claude_captain, claude_code, claude_readiness, codex_threads, publication, quota as quota_source, shift
 from .api_client import APIClient, quote_segment as _q
 from .api_client import repository_remotes
 from .charter import ShiftError, delegated_intake, load_charter, load_config
 from .client_check import client_check, client_mismatch
+from .codex_rpc import endpoint as codex_endpoint
+from .file_lock import wait_file_lock
 from .json_utils import print_json
 from .maintenance import (
     DAILY_LIMIT, exact_reclaim, maintenance, maintenance_status, reconcile_maintenance,
@@ -173,6 +177,15 @@ def configure_shift_parser(shift):
                        help="inactive only: the native session's last recorded activity (ISO 8601)")
     stale.add_argument("--observed-at", help="when the native lookup ran (default: now); at most five minutes old")
     stale.add_argument("--evidence", required=True, help="what the exact native lookup showed")
+    transfer = actions.add_parser(
+        "transfer-captain", parents=[shared],
+        help="owner-directed transfer from an unavailable stale Captain to a live Captain")
+    transfer.add_argument("--source", required=True, help="source Captain registration ID")
+    transfer.add_argument("--source-session-ref", required=True, help="exact provider-scoped source binding")
+    transfer.add_argument("--expected-heartbeat-at", required=True, help="exact recorded source heartbeat_at")
+    transfer.add_argument("--destination", required=True, help="live destination Captain registration ID")
+    transfer.add_argument("--destination-session-ref", required=True, help="exact provider-scoped destination binding")
+    transfer.add_argument("--reason", required=True, help="why the source is unavailable and transfer is needed")
     lookup = actions.add_parser("archive-status", parents=[shared],
                                 help="inspect exact session bindings and receipt without retrying cleanup")
     lookup.add_argument("--session", required=True)
@@ -254,6 +267,9 @@ def configure_shift_parser(shift):
                                help="open or recover a launch's Codex thread at its worktree and confirm the writer")
     codex.add_argument("--captain", required=True)
     codex.add_argument("--launch", type=Path, required=True, help="the saved `shift launch` result JSON")
+    codex.add_argument("--resume-after", metavar="TURN_ID",
+                       help="report a verified native execution failure and resume the confirmed thread after this turn")
+    actions.add_parser("codex-readiness", parents=[shared], help="inspect the Codex launch endpoint and sandbox")
     captain_thread = actions.add_parser("codex-captain", parents=[shared],
                                         help="open or recover a Codex Captain thread")
     captain_thread.add_argument("--cwd", type=Path, required=True, help="absolute Captain workspace path")
@@ -423,10 +439,10 @@ def _writer_command(api, args):
     return api(_writer_route(args), body=body, method="PATCH")
 
 
-def _codex_command(config):
+def _codex_endpoint(config):
     if config["runtime"] != "codex":
         raise ShiftError("This command needs a shift config whose runtime is codex")
-    return config.get("codex_app_server")
+    return codex_endpoint(config)
 
 
 def _read_launch(path):
@@ -445,10 +461,49 @@ def _confirm_writer(api, captain, launch, session_id, session_url=None):
 
 
 def _codex_thread_command(api, config, args):
-    command = _codex_command(config)
+    endpoint = _codex_endpoint(config)
     launch = _read_launch(args.launch)
-    thread = codex_threads.open_worker_thread(launch, command=command)
-    return {"thread": thread, "writer": _confirm_writer(api, args.captain, launch, thread["session_id"])}
+    failed_turn = getattr(args, "resume_after", None)
+    if failed_turn is not None and not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", failed_turn):
+        raise ShiftError("Supply the native failed turn ID to --resume-after")
+    item = _q(launch["item_id"])
+    credential = shift.credential_path(launch["worktree"])
+    with wait_file_lock(credential.with_name(shift.LAUNCH_LOCK), error=ShiftError, timeout=shift.LAUNCH_LOCK_SECONDS):
+        observed = api(f"/v1/operator/items/{item}")["item"]
+        writer = observed.get("writer") or {}
+        bound = writer.get("session_id")
+        nonce = launch.get("session_identity", {}).get("writer_nonce")
+        if (observed["id"] != launch["execution_id"]
+                or writer.get("id") != launch["writer"]["id"] or writer.get("state") == "ended"
+                or (not bound and writer.get("captain_id") != args.captain) or writer.get("runtime") != "codex"
+                or not nonce or writer.get("nonce") != nonce or shift._read_credential(credential).get("nonce") != nonce):
+            raise ShiftError("Launch no longer matches this Captain's active Codex writer and full nonce")
+        if failed_turn is not None and not bound:
+            raise ShiftError("--resume-after requires a confirmed Codex thread")
+
+        if failed_turn is not None:
+            _codex_recovery_action(api, item, args.captain, writer["id"], failed_turn, recovered=False)
+        ready = codex_threads.readiness(**endpoint)
+        if ready["blocker"]:
+            raise ShiftError(ready["blocker"])
+        execution = api(f"/v1/items/{item}")["execution"]
+        if execution["id"] != launch["execution_id"] or execution["state"].get("stopping"):
+            raise ShiftError("The launch execution changed or is stopping; reconcile it before resuming Codex")
+        thread = codex_threads.open_worker_thread(launch, **endpoint, bound_session=bound, failed_turn=failed_turn)
+        if failed_turn is not None:
+            _codex_recovery_action(api, item, args.captain, writer["id"], failed_turn, recovered=True)
+        return {"thread": thread, "runtime_readiness": ready,
+                "writer": writer if bound else _confirm_writer(api, args.captain, launch, thread["session_id"])}
+
+
+def _codex_recovery_action(api, item, captain, writer_id, turn, *, recovered):
+    action = "runtime_recovered" if recovered else "runtime_failed"
+    reason = ("Resumed the confirmed Codex writer after native readiness recovered." if recovered else
+              "Native execution failed in the confirmed Codex thread. Restore Codex readiness and retry the "
+              "same thread with codex-thread --resume-after; the writer and worktree are retained.")
+    key = sha256(f"{captain}:{writer_id}:{turn}:{action}".encode()).hexdigest()
+    api(f"/v1/items/{item}/captain-actions", key=key,
+        body={"captain_id": captain, "action": action, "reason": reason})
 
 
 def _refused_app_start(api, captain, launch, reason):
@@ -597,7 +652,7 @@ def _read_handoff(path):
 
 
 def _codex_captain_command(config, args, home=None):
-    command = _codex_command(config)
+    endpoint = _codex_endpoint(config)
     if args.handoff:
         if args.parent:
             raise ShiftError("--parent applies only to a keeper launch")
@@ -614,11 +669,11 @@ def _codex_captain_command(config, args, home=None):
         kickoff = (f"In this chat, `phx shift` means `{shift_command}`. "
                    f"Run `phx shift prompt captain` and follow First wake; register with `{start}`.")
     return codex_threads.open_captain_thread(args.cwd, kickoff, name, parent,
-                                           config_path=args.config, command=command)
+                                           config_path=args.config, **endpoint)
 
 
 def _codex_rename_command(config, args):
-    codex_threads.rename_thread(args.session, args.name, command=_codex_command(config))
+    codex_threads.rename_thread(args.session, args.name, **_codex_endpoint(config))
     return {"session_id": args.session, "name": args.name}
 
 
@@ -658,12 +713,25 @@ def run_shift(args):
         result = _codex_captain_command(config, args, home)
     elif args.shift_command == "codex-rename":
         result = _codex_rename_command(config, args)
+    elif args.shift_command == "codex-readiness":
+        result = codex_threads.readiness(**_codex_endpoint(config))
     elif args.shift_command == "claude-readiness":
         _require_claude_code(config)
         result = claude_readiness.readiness(config)
     elif args.shift_command == "claude-sessions":
         directories = args.cwd or [path for path in Path(config["worktrees"]).glob("*") if path.is_dir()]
         result = {"sessions": claude_code.inventory(directories)}
+    elif args.shift_command == "transfer-captain":
+        token = os.environ.get("PHALANX_OWNER_TOKEN")
+        if not token:
+            raise ShiftError("Set PHALANX_OWNER_TOKEN for owner-directed Captain transfer")
+        result = APIClient(config["base_url"], token).call(
+            f"/v1/captains/{_q(args.source)}/transfer",
+            body={"source_session_ref": args.source_session_ref,
+                  "expected_heartbeat_at": args.expected_heartbeat_at,
+                  "destination_captain_id": args.destination,
+                  "destination_session_ref": args.destination_session_ref,
+                  "reason": args.reason})
     elif args.shift_command == "intake":
         runner_token = os.environ.get("PHALANX_RUNNER_TOKEN")
         owner_token = os.environ.get("PHALANX_OWNER_TOKEN")

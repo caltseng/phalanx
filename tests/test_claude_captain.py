@@ -117,7 +117,8 @@ class ClaudeCaptainSessionTest(ShiftFixture, unittest.TestCase):
     def register(self, session_id, **options):
         return shift.start(self.api, self.charter, session_id, runtime="claude-code", **options)["captain"]
 
-    def test_first_start_is_visible_has_no_parent_and_is_never_repeated(self):
+    @mock.patch.object(shift.codex_threads, "readiness", return_value={"blocker": None})
+    def test_first_start_is_visible_has_no_parent_and_is_never_repeated(self, _readiness):
         codex = {**self.config, "runtime": "codex"}
         other = shift.start(self.api, self.charter, OTHER, runtime="codex", config=codex)["captain"]
         item = self.item()
@@ -354,7 +355,8 @@ class ClaudeCaptainSessionTest(ShiftFixture, unittest.TestCase):
         self.alive.add(77)
         self.assertEqual(claude_captain._client(OTHER, seen)[0], "unknown")
 
-    def test_keeper_resumes_the_same_session_and_registration_after_a_crash(self):
+    @mock.patch.object(shift.codex_threads, "readiness", return_value={"blocker": None})
+    def test_keeper_resumes_the_same_session_and_registration_after_a_crash(self, _readiness):
         codex = {**self.config, "runtime": "codex"}
         other = shift.start(self.api, self.charter, OTHER, runtime="codex", config=codex)["captain"]
         item = self.item()

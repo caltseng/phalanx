@@ -19,6 +19,7 @@ from .charter import ShiftError, load_config
 from .file_lock import wait_file_lock
 from .json_utils import write_json
 from .session_links import PREFIX
+from .tool_path import find_tool
 
 # Settings that name another runtime's workspace, client or provider account.
 OTHER_RUNTIME_SETTINGS = ("session_workspace", "codex_app_server", "account")
@@ -99,8 +100,10 @@ def _session(session_id):
 def _claude_process(pid):
     """Whether that process is a Claude Code client. An unanswered check counts as running."""
     windows = os.name == "nt"
-    command = (["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"] if windows
+    command = ([find_tool("tasklist.exe"), "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"] if windows
                else ["ps", "-p", str(pid), "-o", "command="])
+    if command[0] is None:
+        return True
     try:
         result = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, text=True,
                                 errors="replace", timeout=10)

@@ -165,9 +165,13 @@ head. Unrelated heads, wrong-base and closed-unmerged PRs do not enrich completi
 One audited transition updates the output and releases check-in dependents atomically;
 repeated observations do not bump versions. This grants no authority to merge ready-only work.
 
-Optional `post_merge_check` (the exact check-run name of the post-merge deployment job, not
-a PR build check) observes the exact delivered **merge commit** for up to 24 hours,
-stopping on success. Latest runs derive pending/failed/deployed flags; after the window,
+Optional `post_merge_check` is the exact name of one check run that the target branch's push
+produces: its required CI check (`Tests` for Phalanx) or a post-merge deployment job. A
+deployment job that waits for CI never starts when CI fails, so name the CI check to catch
+those failures. It observes the exact delivered **merge commit** for up to 24 hours,
+stopping on success. Latest runs derive pending/failed/deployed flags. A failure also counts
+as recovered (`deployed`) once the same check passes on the branch tip containing that commit.
+Only failed and missing checks become Captain actions. After the window,
 success clears, failure stays and pending becomes owner-notifying `deployment_missing`.
 Changing/removing configuration retires old signals without provider reads. These observations
 match delivered PR/head/merge commit and never change state, output or version. Closed
@@ -211,6 +215,44 @@ than the registration's last heartbeat, so it stopped coordinating. Never retire
 staleness, an API outage or an unknown lookup. Retirement doesn't move the heartbeat, so a
 retired registration can still be removed later once it owns no open writers. Repeating the
 request returns the original immutable receipt.
+
+## Owner-directed Captain transfer
+
+Use ordinary retirement when a native lookup establishes loss or inactivity. When a
+runtime failure prevents an exact source Captain from coordinating and that evidence
+is unavailable, the owner may direct a transfer after its registration becomes stale.
+Start or identify an already-live destination Captain. Verify both exact provider-scoped
+session references and registration IDs, and read the source's latest `heartbeat_at`.
+
+```text
+phx shift transfer-captain --source <source-id> --source-session-ref <source-ref>
+  --expected-heartbeat-at <source-heartbeat> --destination <destination-id>
+  --destination-session-ref <destination-ref> --reason "<why the source is unavailable>"
+```
+
+Pass those arguments in one command with the configured owner credential. The CLI
+calls `POST /v1/captains/{captain_id}/transfer`, whose path names the source. The API
+atomically ends the stale source, clears its stale flag and assigns open writer and
+launch-intent records to the destination. The source heartbeat is preserved as evidence.
+A recovered source heartbeat or an inactive destination prevents transfer. The receipt
+records the authenticated actor, reason, bindings and each moved record's confirmation
+and abandonment status. Retry the exact request with the same owner identity to retrieve
+the receipt. A competing request against the same source conflicts.
+
+Coordination transfer keeps each writer's runtime, native session, attempt, credential
+and worktree on its original host. Keep live writers running and use verified native
+tools for their runtime when interaction is needed. For an unconfirmed intent, reconcile
+the original native launch before taking further launch action. Surface unavailable
+native sessions and missing local work as concrete blockers on the affected item.
+
+On the same host, check the existing worktree and verify checkout mapping, remote and
+native trust before touching it. A later cross-machine recovery needs independently
+verified checkout and trust, its own scoped credentials, and a way to preserve and
+recover local progress. Check for uncommitted changes and unpublished commits on the
+original host. Before any separate writer replacement, verify the old native session
+has stopped, outstanding effects are reconciled, and the server ends the old binding
+and fences its credential. Leave unresolved work blocked when those facts cannot be
+verified. Existing waits, attempts, review and CI evidence still govern delivery.
 
 ## Failure and recovery
 

@@ -70,16 +70,10 @@ Each managed repository adopts this convention with its first quarantine item:
 registry in its tests.
 
 In Phalanx, manually dispatch **Quarantine soak** on `main` for fresh streak evidence.
-The legacy **CI** and **Quarantined browser fixtures** dispatches are for diagnostics,
+**Quarantined browser fixtures** runs on PRs and manual dispatch for diagnostics,
 not monitor evidence. Rerunning an existing workflow run does not count.
 
-The 1920px operator-board collapsed-row staleness assertion runs on `windows-latest`
-in the shared soak and standalone diagnostics, so it cannot block CI or deployment.
-The required CI workflow's **Browser fixtures** job still runs the rest of the scenario.
-Follow-up Phalanx item `f5e1b6748e3340909068e3867b6e0b85--re-enable-the-quarantined-1920px-operato`
-tracks removal after the fix merges and 20 consecutive fresh runs pass on that runner.
-
-The whole `operator-routes-fixture.html` (800px) check is quarantined the same way, because
+The whole `operator-routes-fixture.html` (800px) check is the only current quarantine, because
 its failure stops the page before any assertion runs. Item
 `adc5239c8a194334979c09074ee525e7--quarantine-and-root-cause-the-flaky-oper`.
 In [the failing job](https://github.com/caltseng/phalanx/actions/runs/53196243896/job/164732806802)
@@ -100,8 +94,7 @@ replicas per class by default. Python matches blocking CI (3.12 on Windows,
 workflow runs quarantine diagnostics on `main` pushes. Legacy diagnostics remain
 available on PRs or by manual dispatch. The soak does not gate CI, deployment, or PRs.
 
-After verifying the fix merged, include `quarantine_monitor` on ready `checked_in`
-intake, or on an owner-authorized rerun of the same closed item:
+After verifying the fix merged, save the monitor as a JSON file outside the checkout:
 
 ```json
 {
@@ -112,6 +105,21 @@ intake, or on an owner-authorized rerun of the same closed item:
 }
 ```
 
+Enroll a new re-enable item, or rerun the same closed item when the owner has authorized it:
+
+```powershell
+phx intake REPOSITORY "Re-enable <test>" --quarantine-monitor monitor.json --key KEY
+phx rerun ITEM_ID --quarantine-monitor monitor.json --execution EXECUTION_ID --version N
+```
+
+Both need the owner token. `required` defaults to 20. Intake must keep the default `checked_in`
+target and `ready` publication mode, and always targets `main`. `rerun` keeps the item's target and
+links a new execution to the closed one, whose history is unchanged. Take `--execution` and
+`--version` from `phx inspect`; the server refuses a stale version or an open execution.
+After a lost response, repeat the same pinned command to get the saved result.
+The server validates the monitor, and the CLI lists each rejected field.
+
+The enrolled item waits passively and takes no writer slot.
 Do not assign a writer to watch the pipeline. The reconciler shares the same
 batch evidence across items, checks the fix is an ancestor of the run's head,
 and consumes first-attempt evidence in workflow order, waiting behind earlier
@@ -126,22 +134,20 @@ The board lists the counters, last counted run, and next scheduled batch. After
 shared workflow and its artifacts, not lifting the quarantine or assigning a monitor.
 
 An investigation PR must leave the quarantine in place. When it merges, the
-owner can rerun the closed investigation execution with `quarantine_monitor`
+owner can use `phx rerun` on the closed investigation item with a monitor
 pointing to that verified merge and reset counts. To migrate a held legacy item,
 first verify that the writer has no outstanding effects and finish the ordinary
-withdrawal and closure flow; then rerun that same item with the monitor payload.
+withdrawal and closure flow; then use `phx rerun` on that same item.
 Preserve the prior execution history; do not copy counters from legacy jobs.
 
 ### Windows SQLite admission
 
 The Python shard runner reads only entries with `"suite": "unittest"` and applies
 runner-scoped tags to exact test IDs. Standalone browser fixtures are not selected
-by Python shards. Blocking Windows shards exclude the two tagged IDs; the non-required
-`Quarantined tests (windows-latest)` job runs on PRs, main pushes, and manual CI dispatches. Other
-platforms and inherited tests with different IDs stay blocking. Re-enable through
-Phalanx item `18ab35991c00437fbe954ebb0afd084f--re-enable-the-windows-quarantined-store`
-after each test passes 20 consecutive fresh default-branch Windows runs. Verify each
-named test ran and passed in the job log; a green workflow alone is not evidence.
+by Python shards. No Python or Go test is quarantined now, so CI has no separate job for
+them; a new quarantine adds its non-blocking job back. The delivery-stop
+and simultaneous-builds tests were quarantined on Windows from 2026-12-31 to 2027-01-01
+after these failures, and [re-enabled](#re-enabled-2027-01-01) with the fix below.
 
 | UTC failure (attempt 1) | What the job actually recorded |
 | --- | --- |
@@ -178,12 +184,9 @@ cannot distinguish a completed commit from an already-aborted transaction.
 The conservative unknown outcome and connection discard remain unchanged; the
 incident does not show callback replay, lost data, or an unsafe connection reuse.
 
-The temporary Windows job runs only the named test, removing competing Go test
-packages from its runner without changing SQLite durability, deadlines, or
-assertions. Runner contention is plausible, but the incident logs cannot identify
-the underlying lock, flush, or scheduling delay. The job preserves raw JSON
-events, including setup duration and any failing pass duration, for the
-re-enable follow-up. Count exact pass events, not the non-blocking job conclusion.
+The test was quarantined on Windows from 2026-12-31 to 2027-01-01 and ran there without
+competing Go packages. Runner contention is plausible, but the incident logs cannot
+identify the underlying lock, flush, or scheduling delay.
 
 The isolated [Windows soak](https://github.com/caltseng/phalanx/actions/runs/53047436890)
 reproduced the same unknown-commit signature in one of ten replicas, after 11.45
@@ -192,7 +195,64 @@ still does not prove whether that particular report was committed. The local
 maintenance pass now checks each report with a timed-out commit acknowledgement
 in its existing final scan. It returns the original error if the report is still
 due or the scan cannot establish its state. It does not replay a write, extend
-either deadline, or change SQLite durability or the fenced wake path.
+either deadline, or change SQLite durability or the fenced wake path. The test is
+[re-enabled](#re-enabled-2027-01-01) and runs again in the required Windows **Go foundation** job.
+
+### Re-enabled 2027-01-01
+
+Consecutive exact `pass` results on `windows-latest`, one per fresh replica, from the
+runner artifacts of first-attempt **Quarantine soak** runs on `main`. Counts run through
+[soak run 36](https://github.com/caltseng/phalanx/actions/runs/53204533821); every completed
+run had all ten replicas.
+
+| Test | Fix | Counted from | Consecutive passes |
+| --- | --- | --- | --- |
+| `test_writer_delivery` delivery-stop test | [`5198c1f`](https://github.com/caltseng/phalanx/commit/5198c1f1cbd1a08e698eb35545f4133ee8a13040) | [run 1](https://github.com/caltseng/phalanx/actions/runs/52974279027) | 360 |
+| `test_writers` simultaneous-builds capacity test | [`5198c1f`](https://github.com/caltseng/phalanx/commit/5198c1f1cbd1a08e698eb35545f4133ee8a13040) | [run 1](https://github.com/caltseng/phalanx/actions/runs/52974279027) | 360 |
+| 1920px operator-board staleness assertion | [`63a8d26`](https://github.com/caltseng/phalanx/commit/63a8d268e407278ef886e39e7441da34f543d165) | [run 1](https://github.com/caltseng/phalanx/actions/runs/52974279027) | 360 |
+| Go `TestMaintenancePassDrainsPagesUnderReportLoad` | [`9f25222`](https://github.com/caltseng/phalanx/commit/9f252229d67ae19dfa52367c22317ea4dfebe952) | [run 17](https://github.com/caltseng/phalanx/actions/runs/53051396354) | 200 |
+
+Before `9f25222`, the Go test failed in five of 160 replicas, last in
+[run 16](https://github.com/caltseng/phalanx/actions/runs/53047436890).
+
+### Windows copied node.exe cleanup
+
+`test_deployment.ChecksWrapperTest.test_native_checks_invoke_npm_with_the_node_that_was_probed`
+was fixed without a quarantine (item `e1fc35dbb6b54f7c9ee6d27ffc38a957--fix-the-flaky-windows-node-exe-cleanup-f`).
+Its assertions passed, but deleting its temporary copy of `node.exe` failed with
+`PermissionError: [WinError 32]` on `windows-latest` in
+[a main run](https://github.com/caltseng/phalanx/actions/runs/53056740031/job/164291746857) and
+[a docs-only PR run](https://github.com/caltseng/phalanx/actions/runs/53203500812/job/164755803751).
+
+Error 32 means another process had the file open. Deleting an executable that is still running
+fails with error 5 instead, so this was not a leftover Node process. The holder is not
+identified: a scan of the newly written executable is plausible, but the logs cannot show it,
+and the old test did not fail in 224 consecutive repeats in
+[a diagnostic job](https://github.com/caltseng/phalanx/actions/runs/53205902455/job/164763459170).
+
+The test now runs the installed Node and npm, so it has no copied executable to delete. An
+empty `node.exe` first on `PATH` still proves that the checks use the Node beside npm. The new
+version passed 40 consecutive repeats in the same diagnostic job.
+
+### Windows Go upstream-timeout pass
+
+`TestMaintenancePassMakesProgressAfterUpstreamTimeout` was fixed without a quarantine (item
+`4785d65487964824b10cd336cb475eba--stop-the-go-test-testmaintenancepassmake`). It failed in
+[a main run](https://github.com/caltseng/phalanx/actions/runs/53206806645/job/164766293525) with
+the upstream job retained and the report stored, as intended, but the audit still pending.
+
+The [runner artifact](https://github.com/caltseng/phalanx/actions/runs/53206806645)
+`go-tests-windows-latest` holds the assertion (`1 1 1 <nil>`). The test's one-second pass
+gave every unit 150 ms, including the healthy audit. The audit's own error was not logged, but a
+200 ms stall added to its write reproduces the exact failure. Only the test is affected: an
+audit that times out keeps its cursor and the pass returns an error for retry, and hosted
+maintenance allows about four seconds per unit. The report-load failure above also came from
+slow writes, but there a commit's outcome was unknown.
+
+Each unit now gets two seconds, because the soak above saw single commits exceed one. The
+stalled unit still waits out its whole budget, and the assertions are unchanged. A fake
+clock (`testing/synctest`) is not suitable here: SQLite's Windows retries for briefly locked
+files sleep through Go's clock, so they would be used up instantly.
 
 ## Phalanx stabilization register
 

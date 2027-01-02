@@ -13,7 +13,6 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
 import stat
 import subprocess
 import tempfile
@@ -25,7 +24,7 @@ from .cli_errors import WorkspaceGitError
 from .file_lock import wait_file_lock
 from .git import git_text, run_git
 from .github import github_repository
-from .tool_path import refreshed_path
+from .tool_path import find_tool, tool_environment
 from .transitions import item_branch, item_digest
 from .workspaces import READ_ONLY_GIT_FLAGS, WorkspaceError, WorkspaceManager
 
@@ -96,12 +95,12 @@ def _private_root():
 
 def run_gh(*args, body=None):
     """Run the host's gh outside any checkout and return its standard output."""
-    path = refreshed_path()
-    executable = shutil.which("gh", path=path)
+    executable = find_tool("gh")
     if executable is None:
-        raise PublicationBlocked("the gh CLI was not found on this host's PATH.",
+        raise PublicationBlocked("the gh CLI was not found on this host's PATH; relative and writer-writable "
+                                 "directories are ignored.",
                                  "install gh or add it to the PATH of the host process running this command.")
-    env = {**os.environ, "PATH": path, "GH_HOST": "github.com", "GH_PROMPT_DISABLED": "1", "NO_COLOR": "1"}
+    env = {**tool_environment(), "GH_HOST": "github.com", "GH_PROMPT_DISABLED": "1", "NO_COLOR": "1"}
     try:
         result = subprocess.run([executable, *args], cwd=_private_root(), env=env, capture_output=True,
                                 input=b"" if body is None else json.dumps(body).encode(), timeout=60)
@@ -165,8 +164,7 @@ def _push(repository, remote, head, ref, *, dry_run=False):
     result = run_git(repository, "--git-dir=.", "-c", "credential.interactive=false", "push", "--porcelain",
                      *(["--dry-run"] if dry_run else []), remote, f"{head}:{ref}", check=False,
                      error=PublicationUnavailable, timeout=60 if dry_run else 300,
-                     # Git's credential helper is often gh itself.
-                     extra_env={"PATH": refreshed_path(), "GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C"})
+                     extra_env={"GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C"})
     output = result.stdout.decode("utf-8", errors="replace")
     if result.returncode:
         # Porcelain reports a rejected ref on stdout and everything else on stderr.

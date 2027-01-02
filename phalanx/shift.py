@@ -22,7 +22,8 @@ from . import publication
 from .api_client import APIError, quote_segment as _q
 from .api_client import ExecutionPaginationError, RepeatedExecutionCursor, iter_executions, repository_remotes
 from .charter import ShiftError, WRITER_STALL_DEFAULT_SECONDS
-from . import claude_code, claude_readiness
+from . import claude_code, claude_readiness, codex_threads
+from .codex_rpc import endpoint as codex_endpoint
 from .work_cli import CREDENTIAL, KICKOFF
 from .external_delivery import PULL_URL
 from .flag_actions import owner_cleanup_flag, required_flag_actions
@@ -69,8 +70,12 @@ def shift_bounds(captain, charter, now=None):
 
 
 def runtime_readiness(config):
-    if config and config.get("runtime") == claude_code.RUNTIME and not config.get("workspace_read_only"):
+    if not config or config.get("workspace_read_only"):
+        return {}
+    if config.get("runtime") == claude_code.RUNTIME:
         return claude_readiness.readiness(config)
+    if config.get("runtime") == "codex":
+        return codex_threads.readiness(**codex_endpoint(config))
     return {}
 
 

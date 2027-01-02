@@ -1,15 +1,13 @@
-# Hosted Cloud Run scale-to-zero plan
+# Hosted Cloud Run scale-to-zero design
 
-Proposal, not deployment instructions. Today the [bootstrap](cloud-run-bootstrap.md)
-requires always-allocated CPU and a warm revision. Keep one public Go service,
-Cloud SQL PostgreSQL 17, the current API and local execution model. Change **how
-durable work wakes up**, not who owns it. No new worker service. The gates
-below do not authorize infrastructure, IAM, schema or production changes.
-See the [maintenance rollout runbook](cloud-run-maintenance-rollout.md) for the
-offline declaration, observation and rollback procedure.
-The server's opt-in modes are documented in the
-[maintenance receiver guide](../server/README.md#maintenance-receiver); hosting
-defaults are unchanged.
+Design and original acceptance gates, not deployment instructions. The maintainer's
+production service uses the request-billed external mode described in the
+[maintenance rollout runbook](cloud-run-maintenance-rollout.md). The
+[first-time bootstrap](cloud-run-bootstrap.md) still starts warm, and the
+[server defaults](../server/README.md#maintenance-receiver) still use local loops.
+The design keeps one Go service, Cloud SQL PostgreSQL 17, and the same API and local
+execution model. It changes **how durable server work wakes up**, not who owns it.
+These gates do not authorize infrastructure, IAM, schema or production changes.
 
 ## Baseline first
 

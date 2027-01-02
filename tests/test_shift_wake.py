@@ -16,6 +16,7 @@ from unittest import mock
 from phalanx import prepared_checks, prepared_native, shift, shift_cli, workspaces
 from phalanx.api_client import APIClient, APIError
 from phalanx.charter import load_charter
+from phalanx.flag_actions import required_flag_actions
 from phalanx.github import GitHubError
 from phalanx.issue_scout_client import scout as shift_scout
 from phalanx.work_cli import credential
@@ -421,6 +422,16 @@ class ShiftWakeTest(ShiftFixture, unittest.TestCase):
         self.assertIn("phx shift prompt intake", action["instruction"])
         self.item(goal=f"Quarantine and investigate {kind}")
         self.assertEqual(actions(), [])
+
+    def test_only_a_failed_or_missing_post_merge_check_requires_captain_action(self):
+        flags = [{"source": "server", "kind": kind, "item_id": "item", "execution_id": kind,
+                  "reason": f"Tests on merge commit {'a' * 40}", "recovery": "Inspect"}
+                 for kind in ("deployed", "deployment_pending", "deployment_failed", "deployment_missing")]
+        actions = required_flag_actions(flags, [], "captain")
+        self.assertEqual([action["flag"]["kind"] for action in actions], ["deployment_failed", "deployment_missing"])
+        self.assertIn("fix or revert", actions[0]["instruction"])
+        linked = [{"goal": f"Fix main {actions[0]['remedy_reference']}"}]
+        self.assertEqual(len(required_flag_actions(flags, linked, "captain")), 1)
 
     def test_wake_requires_orphan_cleanup_until_the_exact_live_writer_is_retained(self):
         predecessor = shift.start(self.api, self.charter, "predecessor", config=self.config)["captain"]["id"]
@@ -1442,7 +1453,8 @@ class ShiftPickupTest(ShiftFixture, unittest.TestCase):
         self.assertEqual(self.request("/v1/dispatch/settings", OWNER, {"max_writers": 1}, method="PUT")[0], 200)
         decision(queued, "capacity", "Total capacity exhausted")
 
-    def test_scoped_pause_follows_the_captain_runtime_and_account(self):
+    @mock.patch.object(shift.codex_threads, "readiness", return_value={"blocker": None})
+    def test_scoped_pause_follows_the_captain_runtime_and_account(self, _readiness):
         config = {**self.config, "runtime": "codex", "account": "funded"}
         captain = shift.start(self.api, self.charter, "scoped-captain", config=config)["captain"]
         self.assertEqual((captain["pickup"]["runtime"], captain["pickup"]["account"]), ("codex", "funded"))
