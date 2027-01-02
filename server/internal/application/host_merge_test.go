@@ -98,8 +98,11 @@ func mergeFlags(t *testing.T, app *App) []FlagView {
 	t.Helper()
 	var flags []FlagView
 	if err := app.Store.Read(context.Background(), func(tx storage.Tx) error {
-		var err error
-		flags, err = hostMergeFlags(tx, "")
+		_, live, err := liveSnapshot(tx, app.Clock())
+		if err != nil {
+			return err
+		}
+		flags, err = hostMergeFlags(tx, "", live, app.Clock())
 		return err
 	}); err != nil {
 		t.Fatal(err)

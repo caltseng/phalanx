@@ -1,11 +1,3 @@
 {
-  "quarantined": [
-    {
-      "test": "operator-routes-fixture.html (800px)",
-      "item": "adc5239c8a194334979c09074ee525e7--quarantine-and-root-cause-the-flaky-oper",
-      "date": "2027-01-01",
-      "runners": ["windows-latest"],
-      "reenable": "Root cause fixed and merged; 20 consecutive fresh passes on windows-latest"
-    }
-  ]
+  "quarantined": []
 }

@@ -178,10 +178,13 @@ def merge(api, config, captain_id, item_id, *, gh=run_gh):
 
 
 def required_actions(api, config, captain_id):
-    """Requests this host can answer now: allowed and unblocked, or begun with an unrecorded outcome."""
+    """Requests this Captain can answer now: allowed and unblocked, or begun with an unrecorded outcome.
+
+    The server leaves out Captains that the owner's handoff keeps off the item; older servers name none.
+    """
     return [{"item_id": row["item_id"], "execution_id": row["execution_id"],
              "action": f"On the host, outside any agent sandbox, run phx shift merge --captain {captain_id} "
                        f"--item {row['item_id']}"}
             for row in api(ROUTE)["requests"]
-            if row["repository_id"] in config["repositories"]
+            if row["repository_id"] in config["repositories"] and captain_id in row.get("captain_ids", (captain_id,))
             and (row["status"] == "started" or (row["authorization"] and not row["blocked"]))]

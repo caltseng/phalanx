@@ -1,7 +1,6 @@
 """Run the operator browser fixtures in headless Chrome and report PASS/FAIL.
 
 Usage: python tests/browser_fixtures.py [fixture.html ...]
-       python tests/browser_fixtures.py --quarantined-only [fixture.html ...]
 
 Opens each fixture in a headless Chrome/Chromium/Edge (``PHALANX_CHROME`` overrides
 discovery), answers its requests from the repository root and polls its ``#result``
@@ -32,13 +31,11 @@ BOARD_BREAKPOINTS = (1100, 960, 760, 480, 340)  # operator-board.css, inclusive 
 BOARD_VIEWPORTS = ((1920, False),) + tuple(
     (width, True) for edge in BOARD_BREAKPOINTS for width in (edge + 1, edge)
 )
+# The owner fixture checks the handoff controls, whose column layout differs on wide screens.
+WIDE_FIXTURE = "operator-create-fixture.html?owner"
 TIMEOUT = 180
 # Never contacted: FixturePage answers every request to it. localhost names are secure contexts.
 ORIGIN = "http://phalanx-fixtures.localhost"
-# Skipped by the default blocking run; --quarantined-only or an explicit name runs them.
-QUARANTINED_FIXTURES = {
-    "operator-routes-fixture.html": "quarantined: phalanx item adc5239c8a194334979c09074ee525e7--quarantine-and-root-cause-the-flaky-oper",
-}
 
 
 def find_browser():
@@ -293,7 +290,7 @@ def run_fixture(port, name, width=800, height=600, *, header_only=False, selecti
         urllib.request.urlopen(f"http://127.0.0.1:{port}/json/close/{target['id']}", timeout=30).close()
 
 
-def main(names, *, quarantined_only=False):
+def main(names):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     profile = tempfile.mkdtemp(prefix="phalanx-fixtures-")
     browser = subprocess.Popen(
@@ -316,17 +313,9 @@ def main(names, *, quarantined_only=False):
                 raise SystemExit("Browser did not start DevTools")
             time.sleep(0.1)
         port = int(port_text.split()[0])
-        if quarantined_only:
-            for name in names or QUARANTINED_FIXTURES:
-                outcome = run_fixture(port, name)
-                print(f"{name} (800px, quarantine): {outcome}", flush=True)
-                failures += not outcome.startswith("PASS")
-            return int(failures > 0)
         for name in names or FIXTURES:
-            if not names and name in QUARANTINED_FIXTURES:
-                print(f"{name} (800px): SKIP: {QUARANTINED_FIXTURES[name]}", flush=True)
-                continue
-            viewports = BOARD_VIEWPORTS if name == "operator-board-fixture.html" else ((800, False),)
+            viewports = (BOARD_VIEWPORTS if name == "operator-board-fixture.html"
+                         else ((800, False), (1920, False)) if name == WIDE_FIXTURE else ((800, False),))
             for width, header_only in viewports:
                 outcome = run_fixture(port, name, width, header_only=header_only)
                 print(f"{name} ({width}px): {outcome}", flush=True)
@@ -348,8 +337,4 @@ def main(names, *, quarantined_only=False):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("names", nargs="*")
-    parser.add_argument("--quarantined-only", action="store_true")
-    args = parser.parse_args()
-    if args.quarantined_only and not set(args.names) <= set(QUARANTINED_FIXTURES):
-        parser.error("--quarantined-only accepts only quarantined fixture names")
-    sys.exit(main(args.names, quarantined_only=args.quarantined_only))
+    sys.exit(main(parser.parse_args().names))

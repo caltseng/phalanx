@@ -198,7 +198,8 @@ type Tx interface {
 	ScoutIntakeItems(keys, repositoryID string) (map[string]string, error)
 	ScoutSource(repositoryID string, number int64) (*ScoutSource, error)
 	ScoutIntakeItem(key, repositoryID string) (*string, error)
-	HistoricalIssueItems(repositoryID, url string) ([]HistoricalIssueItem, error)
+	HistoricalIssueItems(repositoryID, repository string, number int64) ([]HistoricalIssueItem, error)
+	ScoutImports() ([]ScoutImport, error)
 	RecordScoutSource(source ScoutSource) error
 	CompleteScoutPage(id string, repositoryIndex, page int64, counts, state string, completedAt *string) error
 	ScoutApprovalDuringPass(startedAt string) (bool, error)

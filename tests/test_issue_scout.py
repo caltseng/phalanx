@@ -234,19 +234,100 @@ class IssueScoutTest(SharedServerFixture, unittest.TestCase):
         with connect(self.path, mode="ro") as db:
             self.assertEqual(db.execute("SELECT count(*) FROM executions").fetchone()[0], 1)
 
-    def test_historical_manual_context_and_completed_goal_imports_are_reconciled(self):
-        for _number, payload in (
-                (5, {"goal": "Already delivered https://github.com/Example/Project/issues/5."}),
-                (6, {"goal": "Existing manual work", "context_links": ["https://github.com/example/project/issues/6"]})):
-            self.request("/v1/items", OWNER, {"repository_id": "example", **payload})
+    def add_item(self, goal="Older work", **fields):
+        code, result = self.request("/v1/items", OWNER, {"repository_id": "example", "goal": goal, **fields})
+        self.assertEqual(code, 201, result)
+        return result["id"]
+
+    def test_background_mentions_wait_for_a_decision_that_imports_or_declines(self):
+        url = "https://github.com/example/project/issues/"
+        mentions = {
+            5: self.add_item("Already delivered https://github.com/Example/Project/issues/5."),
+            6: self.add_item(context_links=[url + "6"]),
+            7: self.add_item(context_links=[f"Background only: {url}7"]),
+        }
+        issues = [self.issue(number) for number in mentions]
+        claim = self.claim()
+        candidates = self.api(f"/v1/issue-scout/passes/{claim['id']}/candidates", body={
+            "claim_id": claim["claim_id"], "repository_id": "example", "numbers": list(mentions)})
+        self.assertEqual(candidates, {"numbers": list(mentions)})
+        self.submit(claim, issues)
+        self.assertEqual(len(self.items()), 3)
+        pending = self.get("/v1/operator/overview", RUNNER)[1]["issue_scout_needs_owner"]
+        self.assertEqual([row["number"] for row in pending], list(mentions))
+        for row in pending:
+            self.assertIn(mentions[row["number"]], row["reason"])
+            self.assertIsNone(self.source(row["number"])["item_id"])
+        # Another sighting without a decision must not import it.
+        self.due()
+        self.submit(self.claim(), issues)
+        self.assertEqual(len(self.items()), 3)
+        self.assertEqual(self.decide("approved", 7)[0], 200)
+        self.assertEqual(self.decide("declined", 6)[0], 200)
+        self.due()
+        self.submit(self.claim(), issues)
+        self.assertEqual(len(self.items()), 4)
+        self.assertEqual([self.source(number)["state"] for number in mentions], ["needs_owner", "skipped", "imported"])
+        self.assertNotIn(self.source(7)["item_id"], mentions.values())
+
+    def test_deliberate_links_prevent_a_second_import(self):
+        url = "https://github.com/example/project/issues/"
+        self.add_item(context_links=[url + "5"])
+        covering = {5: self.add_item(context_links=["Background", "covers https://github.com/Example/Project/issues/5"]),
+                    6: self.add_item(source_issue={"repository": "Example/Project", "number": 6})}
         with write_transaction(self.path) as db:
             db.execute("""UPDATE executions SET state_json=json_set(
                 state_json, '$.status', 'completed', '$.final_output', json('{"reference":"fixture"}'))""")
-        self.submit(self.claim(), [self.issue(5), self.issue(6), self.issue(50)])
+        self.submit(self.claim(), [self.issue(5), self.issue(6)])
         self.assertEqual(len(self.items()), 3)
-        self.assertEqual(self.source(5)["state"], "imported")
-        self.assertEqual(self.source(6)["state"], "imported")
-        self.assertNotEqual(self.source(5)["item_id"], self.source(50)["item_id"])
+        for number, item in covering.items():
+            self.assertEqual((self.source(number)["state"], self.source(number)["item_id"]), ("imported", item))
+
+    def test_mention_by_an_item_filed_for_another_issue_is_imported(self):
+        url = "https://github.com/example/project/issues/"
+        self.add_item(context_links=[url + "1", url + "2"], source_issue={"repository": "example/project", "number": 1})
+        # Text in a goal, which may be imported issue text, never marks coverage.
+        self.add_item(f"Covers {url}3", source_issue={"repository": "example/project", "number": 9})
+        self.submit(self.claim(), [self.issue(2), self.issue(3)])
+        self.assertEqual(len(self.items()), 4)
+        self.assertEqual([self.source(number)["state"] for number in (2, 3)], ["imported", "imported"])
+
+    def test_longer_issue_numbers_are_not_mentions(self):
+        url = "https://github.com/example/project/issues/"
+        for number in (70, 700):
+            self.add_item(context_links=[f"Covers {url}{number}"])
+            self.add_item(source_issue={"repository": "example/project", "number": number})
+        self.submit(self.claim(), [self.issue(7)])
+        self.assertEqual(self.source(7)["state"], "imported")
+        self.assertEqual(len(self.items()), 5)
+
+    def test_import_review_lists_mismatched_links_without_changing_them(self):
+        url = "https://github.com/example/project/issues/"
+        self.submit(self.claim(), [self.issue(number) for number in range(1, 9)])
+        older = {
+            2: self.add_item(context_links=[url + "2", url + "90"],
+                             source_issue={"repository": "example/project", "number": 90}),
+            3: self.add_item(context_links=[url + "3"]),
+            4: self.add_item(context_links=[f"See {url}4"]),
+            5: self.add_item(f"Follow-up to {url}5"),
+            6: self.add_item(context_links=[f"Covers {url}6"]),
+        }
+        with write_transaction(self.path) as db:
+            for number, item in older.items():
+                db.execute("UPDATE issue_sources SET item_id=? WHERE number=?", (item, number))
+            # An import from before items stored their source issue keeps its own intake key.
+            db.execute("UPDATE work_items SET request_json=json_remove(request_json, '$.source_issue') WHERE id=?",
+                       (self.source(7)["item_id"],))
+        before = self.items()
+        code, result = self.get("/v1/issue-scout/imports", RUNNER)
+        self.assertEqual(code, 200, result)
+        self.assertEqual({row["number"]: row["assessment"] for row in result["imports"]}, {
+            2: "looks_skipped", 3: "unclear", 4: "looks_skipped", 5: "looks_skipped", 6: "covered", 7: "covered"})
+        first = result["imports"][0]
+        self.assertEqual((first["item_id"], first["source_issue"]),
+                         (older[2], {"repository": "example/project", "number": 90}))
+        self.assertEqual(self.items(), before)
+        self.assertEqual(self.request("/v1/issue-scout/imports")[0], 401)
 
     def test_issue_body_references_are_not_mistaken_for_imported_sources(self):
         self.submit(self.claim(), [self.issue(body="See https://github.com/example/project/issues/2"), self.issue(2)])

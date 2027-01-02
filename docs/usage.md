@@ -1,9 +1,10 @@
 # Observed writer usage
 
-Scribe shows execution and item subtotals with expandable session details. Duration sums
+Scribe leads with estimated cost, total tokens, models and duration, then token counts with exact
+values on hover or focus. Session details expand. Duration sums
 observation windows, not active time. Totals stay provisional until all snapshots reach ownership
 end without a later failure. Credits require compatible provider and units; estimates are labelled.
-Never derive credits from tokens or add cache and reasoning to input/output. Writer self-review
+Never derive credits from tokens or add reasoning to output. Writer self-review
 counts; Captain and shared reviewer time does not.
 [Provider quota monitoring](work-items.md#provider-quota-monitoring) is separate.
 
@@ -53,8 +54,19 @@ failure, acting Captain and accepted sequence. Repeating it does not add usage.
 
 **Claude Code.** Run `phx work usage --native` at publication or delivery. Phalanx counts
 owned messages once from the confirmed transcript under `CLAUDE_CONFIG_DIR` (or `~/.claude`),
-excluding separate subagent transcripts. No credits are reported. A missing or ambiguous
-transcript is unavailable. Captains finalize through `ended_at` without a row file.
+including its subagent transcripts. Only numbers and model names leave the machine. A missing or
+ambiguous main transcript is unavailable; a missing or unreadable subagent transcript makes
+coverage partial. Captains finalize through `ended_at` without a row file.
+
+`total` adds input, output, cache reads and cache writes when every message reports them. Reasoning
+is part of output. `model_usage` splits the same counters by agent, model and price class.
+
+## Estimated cost
+
+For Claude Code, the API prices `model_usage` at published API token prices when it is read. This is
+an estimate, not a bill or credit, and excludes per-use tool fees. The [price table](../server/internal/application/usage_prices.go)
+records its official source and the date it was checked; update all three together. An unknown
+model, price, cache lifetime or counter gives a reason instead of an amount.
 
 ## Submit a verified snapshot
 

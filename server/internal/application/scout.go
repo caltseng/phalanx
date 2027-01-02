@@ -256,6 +256,81 @@ func (a *App) ScoutStatus(ctx context.Context) (any, error) {
 	return result, err
 }
 
+// scoutImport is an imported issue whose linked item does not record it as its source issue.
+type scoutImport struct {
+	RepositoryID string                `json:"repository_id"`
+	Number       int64                 `json:"number"`
+	URL          string                `json:"url"`
+	ItemID       string                `json:"item_id"`
+	SourceIssue  *contract.SourceIssue `json:"source_issue"`
+	Assessment   string                `json:"assessment"`
+	Reason       string                `json:"reason"`
+}
+
+func assessScoutImport(row storage.ScoutImport, repository string, keyed bool) (scoutImport, error) {
+	var request scoutRequest
+	if err := json.Unmarshal([]byte(row.Request), &request); err != nil {
+		return scoutImport{}, err
+	}
+	result := scoutImport{RepositoryID: row.RepositoryID, Number: row.Number, URL: row.URL, ItemID: row.ItemID,
+		SourceIssue: request.SourceIssue, Assessment: "looks_skipped"}
+	links := request.issueLinks()
+	switch {
+	case keyed:
+		result.Assessment, result.Reason = "covered", "The item was imported under this issue's own intake key"
+	case request.covers(repository, row.URL, row.Number):
+		result.Assessment, result.Reason = "covered", "The item's context links mark this issue as covered"
+	case request.SourceIssue != nil:
+		result.Reason = "The item was filed for a different issue"
+	case len(links) == 1 && strings.EqualFold(strings.TrimSpace(links[0]), row.URL):
+		result.Assessment, result.Reason = "unclear", "This issue is the item's only issue link, without a note; read the item"
+	case len(links) > 0:
+		result.Reason = "The item's context links cite this issue in a note or next to other issues"
+	default:
+		result.Reason = "Only the item's goal text mentions this issue"
+	}
+	return result, nil
+}
+
+// ScoutImports lists imported issues whose linked item names a different source issue or none,
+// so a wrongly skipped issue can be found. It changes nothing.
+func (a *App) ScoutImports(ctx context.Context) (any, error) {
+	result := []scoutImport{}
+	err := a.Store.Read(ctx, func(tx storage.Tx) error {
+		rows, err := tx.ScoutImports()
+		if err != nil {
+			return err
+		}
+		names, keys := make([]string, len(rows)), map[string][]string{}
+		for i, row := range rows {
+			names[i] = strings.TrimSuffix(strings.TrimPrefix(row.URL, "https://github.com/"), "/issues/"+strconv.FormatInt(row.Number, 10))
+			keys[row.RepositoryID] = append(keys[row.RepositoryID], githubIssueKey(row.RepositoryID, names[i], strconv.FormatInt(row.Number, 10)))
+		}
+		keyed := map[string]string{}
+		for repositoryID, list := range keys {
+			text, err := contract.Canonical(list)
+			if err != nil {
+				return err
+			}
+			items, err := tx.ScoutIntakeItems(text, repositoryID)
+			if err != nil {
+				return err
+			}
+			maps.Copy(keyed, items)
+		}
+		for i, row := range rows {
+			key := githubIssueKey(row.RepositoryID, names[i], strconv.FormatInt(row.Number, 10))
+			entry, err := assessScoutImport(row, names[i], keyed[key] == row.ItemID)
+			if err != nil {
+				return err
+			}
+			result = append(result, entry)
+		}
+		return nil
+	})
+	return map[string]any{"imports": result}, err
+}
+
 func (a *App) ConfigureScout(ctx context.Context, request contract.ScoutSettings) (any, error) {
 	var result any
 	err := a.Store.Write(ctx, func(tx storage.Tx) error {
@@ -624,57 +699,93 @@ func historicalURLMatch(text, url string) bool {
 	return false
 }
 
-func historicalScoutItem(tx storage.Tx, repositoryID, url string) (*string, error) {
-	rows, err := tx.HistoricalIssueItems(repositoryID, strings.ToLower(url))
+// scoutRequest is what a stored item says about the issues it was filed for or mentions.
+type scoutRequest struct {
+	ContextLinks []string              `json:"context_links"`
+	Goal         string                `json:"goal"`
+	SourceIssue  *contract.SourceIssue `json:"source_issue"`
+}
+
+// covers reports a deliberate link: the issue the item was filed for, or a context link that
+// is exactly "Covers <issue URL>". Goals never count, because they can hold imported issue text.
+func (r scoutRequest) covers(repository, url string, number int64) bool {
+	if r.SourceIssue != nil && r.SourceIssue.Number == number && strings.EqualFold(r.SourceIssue.Repository, repository) {
+		return true
+	}
+	return slices.ContainsFunc(r.ContextLinks, func(link string) bool {
+		return strings.EqualFold(strings.TrimSpace(link), "Covers "+url)
+	})
+}
+
+// issueLinks returns the context links that name any GitHub issue.
+func (r scoutRequest) issueLinks() []string {
+	var links []string
+	for _, link := range r.ContextLinks {
+		if historicalIssueLink.MatchString(strings.ToLower(link)) {
+			links = append(links, link)
+		}
+	}
+	return links
+}
+
+// mentions reports a link that may or may not mean coverage. An item filed for another issue
+// only cites this one, and a goal counts only when no context link names an issue.
+func (r scoutRequest) mentions(url string) bool {
+	if r.SourceIssue != nil {
+		return false
+	}
+	text := strings.Join(r.issueLinks(), "\n")
+	if text == "" {
+		text = r.Goal
+	}
+	return historicalURLMatch(text, url)
+}
+
+// historicalScoutItem returns the oldest item that covers an issue or, failing that, the
+// oldest one that mentions it without saying whether it covers it.
+func historicalScoutItem(tx storage.Tx, repositoryID, repository string, number int64) (covering, mentioning *string, err error) {
+	url := "https://github.com/" + repository + "/issues/" + strconv.FormatInt(number, 10)
+	rows, err := tx.HistoricalIssueItems(repositoryID, repository, number)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	for _, row := range rows {
-		var body struct {
-			ContextLinks []string `json:"context_links"`
-			Goal         *string  `json:"goal"`
+		var request scoutRequest
+		if err := json.Unmarshal([]byte(row.Request), &request); err != nil {
+			return nil, nil, err
 		}
-		if err := json.Unmarshal([]byte(row.Request), &body); err != nil {
-			return nil, err
+		if request.covers(repository, url, number) {
+			return &row.ID, nil, nil
 		}
-		var links []string
-		for _, link := range body.ContextLinks {
-			if historicalIssueLink.MatchString(strings.ToLower(link)) {
-				links = append(links, link)
-			}
-		}
-		text := strings.Join(links, "\n")
-		if len(links) == 0 {
-			if body.Goal == nil {
-				return nil, errors.New("Historical item goal is not text")
-			}
-			text = *body.Goal
-		}
-		if historicalURLMatch(text, url) {
-			return &row.ID, nil
+		if mentioning == nil && request.mentions(url) {
+			mentioning = &row.ID
 		}
 	}
-	return nil, nil
+	return nil, mentioning, nil
 }
 
 func githubIssueKey(repositoryID, repository, number string) string {
 	return "github-issue:" + contract.Digest(repositoryID+":"+repository+":"+number)
 }
 
-// scoutItem finds the work item an issue already belongs to.
-func scoutItem(tx storage.Tx, repositoryID, repository string, number int64, previous *storage.ScoutSource) (*string, error) {
+// scoutItem finds the work item an issue already belongs to, or else one that only mentions it.
+func scoutItem(tx storage.Tx, repositoryID, repository string, number int64, previous *storage.ScoutSource) (item, mention *string, err error) {
 	if previous != nil && previous.ItemID != nil {
-		return previous.ItemID, nil
+		return previous.ItemID, nil, nil
 	}
-	text := strconv.FormatInt(number, 10)
-	id, err := tx.ScoutIntakeItem(githubIssueKey(repositoryID, repository, text), repositoryID)
-	if err != nil || id != nil || previous != nil {
-		return id, err
+	item, err = tx.ScoutIntakeItem(githubIssueKey(repositoryID, repository, strconv.FormatInt(number, 10)), repositoryID)
+	if err != nil || item != nil {
+		return item, nil, err
 	}
-	return historicalScoutItem(tx, repositoryID, "https://github.com/"+repository+"/issues/"+text)
+	return historicalScoutItem(tx, repositoryID, repository, number)
 }
 
 const scoutImportedReason = "Existing work retained; issue edits/closure never rerun an execution"
+
+func scoutMentionReason(itemID string) string {
+	return "Item " + itemID + " mentions this issue without saying it covers it: approve to import the issue as separate work, or decline if that item covers it"
+}
+
 const scoutResumeTrigger = "Changes on GitHub are reconciled by the next pass; reruns require explicit owner intake"
 
 func (a *App) observeScout(tx storage.Tx, repositoryID, repository string, issue contract.ScoutIssue,
@@ -699,7 +810,8 @@ func (a *App) observeScout(tx storage.Tx, repositoryID, repository string, issue
 	if previous != nil {
 		source.Decision, source.DecidedBy, source.DecidedAt = previous.Decision, previous.DecidedBy, previous.DecidedAt
 	}
-	source.ItemID, err = scoutItem(tx, repositoryID, repository, number, previous)
+	var mention *string
+	source.ItemID, mention, err = scoutItem(tx, repositoryID, repository, number, previous)
 	if err != nil {
 		return "", err
 	}
@@ -721,6 +833,11 @@ func (a *App) observeScout(tx storage.Tx, repositoryID, repository string, issue
 				source.Decision, source.DecidedBy, source.DecidedAt = nil, nil, nil
 			}
 			source.State, source.Reason = "needs_owner", "Other author: owner approval required; next wake rechecks approved content"
+			if mention != nil {
+				source.Reason += ". " + scoutMentionReason(*mention)
+			}
+		} else if mention != nil && (source.Decision == nil || *source.Decision != "approved") {
+			source.State, source.Reason = "needs_owner", scoutMentionReason(*mention)
 		} else {
 			goal := strings.TrimRightFunc(issue.Title+"\n\nGitHub issue: "+url+"\n\n"+issue.Body,
 				func(value rune) bool { return unicode.IsSpace(value) || value >= 0x1c && value <= 0x1f })
@@ -899,7 +1016,7 @@ func (a *App) ScoutCandidates(ctx context.Context, passID string, request contra
 			if previous != nil && previous.Decision != nil && *previous.Decision == "declined" {
 				continue
 			}
-			item, err := scoutItem(tx, request.RepositoryID, name, number, previous)
+			item, _, err := scoutItem(tx, request.RepositoryID, name, number, previous)
 			if err != nil {
 				return err
 			}

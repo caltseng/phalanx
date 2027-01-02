@@ -61,6 +61,48 @@ func TestSharedQueriesPreserveStorageContract(t *testing.T) {
 			if err := store.Write(ctx, seedQueries); err != nil {
 				t.Fatal(err)
 			}
+			if err := store.Write(ctx, func(tx storage.Tx) error {
+				for id, request := range map[string]string{
+					"bare-7":    `{"goal":"See https://github.com/Example/Repo/issues/7"}`,
+					"note-7":    `{"goal":"https://github.com/example/repo/issues/70 then https://github.com/example/repo/issues/7, done"}`,
+					"source-7":  `{"goal":"ALPHA","source_issue":{"number":7,"repository":"example/repo"}}`,
+					"link-70":   `{"context_links":["https://github.com/example/repo/issues/70"],"goal":"ALPHA"}`,
+					"link-700":  `{"goal":"https://github.com/example/repo/issues/700"}`,
+					"source-70": `{"goal":"ALPHA","source_issue":{"number":70,"repository":"example/repo"}}`,
+				} {
+					if err := tx.InsertItem(storage.Item{ID: id, RepositoryID: "repo", Request: request, CreatedAt: testdb.QueryTime}); err != nil {
+						return err
+					}
+				}
+				rows, err := tx.HistoricalIssueItems("repo", "Example/Repo", 7)
+				if err != nil {
+					return err
+				}
+				ids := []string{}
+				for _, row := range rows {
+					ids = append(ids, row.ID)
+				}
+				if !slices.Equal(ids, []string{"bare-7", "note-7", "source-7"}) {
+					t.Fatal("issue 7 history read the wrong items", ids)
+				}
+				for number, id := range map[int64]string{7: "source-7", 8: "source-70", 9: "bare-7"} {
+					if err := tx.RecordScoutSource(storage.ScoutSource{RepositoryID: "repo", Number: number,
+						URL: "https://github.com/example/repo/issues/7", Fingerprint: "fingerprint", IssueState: "open", State: "imported",
+						Reason: "reason", ItemID: &id, ObservedBy: "captain", ObservedAt: testdb.QueryTime, ResumeTrigger: "wake"}); err != nil {
+						return err
+					}
+				}
+				imports, err := tx.ScoutImports()
+				if err != nil {
+					return err
+				}
+				if len(imports) != 2 || imports[0].ItemID != "source-70" || imports[1].ItemID != "bare-7" {
+					t.Fatal("import review listed the wrong links", imports)
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
 			if err := store.Read(ctx, func(tx storage.Tx) error {
 				if _, err := tx.Item("missing"); !errors.Is(err, storage.ErrNotFound) {
 					t.Fatal("missing record not translated inside callback", err)

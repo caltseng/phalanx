@@ -10,7 +10,6 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-ROUTES = "operator-routes-fixture.html (800px)"
 GO_ID = re.compile(r"(github\.com/caltseng/phalanx/server/[\w/]+)::(Test\w+)")
 HOSTED = re.compile(r"(?:ubuntu|windows|macos)-(?:latest|\d+(?:\.\d+)?)(?:-arm)?")
 
@@ -71,18 +70,6 @@ def run_test(entry):
     if entry.get("suite") == "unittest":
         result = subprocess.run([sys.executable, __file__, "unittest", test_id], timeout=300)
         return {0: "pass", 1: "fail"}.get(result.returncode)
-    if test_id == ROUTES:
-        result = subprocess.run([sys.executable, str(ROOT / "tests" / "browser_fixtures.py"),
-                                 "--quarantined-only", "operator-routes-fixture.html"],
-                                capture_output=True, text=True, encoding="utf-8", timeout=300)
-        print(result.stdout, end="")
-        print(result.stderr, end="", file=sys.stderr)
-        prefix = "operator-routes-fixture.html (800px, quarantine): "
-        if result.returncode == 0 and prefix + "PASS" in result.stdout.splitlines():
-            return "pass"
-        if any(line.startswith(prefix + "FAIL") for line in result.stdout.splitlines()):
-            return "fail"
-        return None
     match = GO_ID.fullmatch(test_id)
     if match:
         package, name = match.groups()

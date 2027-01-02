@@ -433,6 +433,14 @@ body { margin: 0; }
 .facts > div { display: grid; grid-template-columns: 6.5rem 1fr; gap: .5rem; min-width: 0; }
 .facts dt { color: var(--faint); }
 .facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.observed-usage > p, .observed-usage > h5 { margin: .2rem 0; }
+.usage-lead { font-size: 15px; font-weight: 600; }
+.exact { position: relative; border-bottom: 1px dotted var(--faint); }
+.exact:not(.tooltip-dismissed):is(:hover, :focus-visible)::after {
+  content: attr(data-tooltip); position: absolute; z-index: 5; top: 100%; left: 0; padding: .1rem .5rem; white-space: nowrap;
+  border: 1px solid var(--line-strong); border-radius: 4px; background: var(--surface); color: var(--ink);
+  font-size: 12px; font-weight: 400;
+}
 .fact-groups { display: grid; gap: .5rem; }
 .fact-group h4, .diagnostics h4 {
   margin: 0 0 .15rem; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--faint);
