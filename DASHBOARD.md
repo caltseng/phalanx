@@ -49,8 +49,8 @@ Use runtime/platform-neutral language and icons plus text, never color alone.
 Full keyboard navigation, visible focus, WCAG 2.2 AA contrast and reduced motion apply.
 Up/down or j/k navigate rows, Enter expands, Escape collapses. Narrow layouts place full
 questions, wait text and links below metadata. No third-party scripts, fonts or
-analytics; preserve strict CSP. Browser storage holds only the theme choice and an
-opted-in remembered token.
+analytics; preserve strict CSP. Browser storage holds only the theme choice, open
+Captains' helmet colors and an opted-in remembered token.
 
 Light/dark follow the system with an Auto/Dark/Light override. Restrained thematic
 motion never moves row text or layout, stays in phase across refreshes and stops under
@@ -133,15 +133,23 @@ including work beyond the current item page. The server-derived no-live-Captain
 alert and its recovery guidance appear in the same disclosure. Separately stored
 alerts and items with other owner-notify reasons still have their own entries,
 and affected queued work remains in Queued and waiting.
-Other flags group by kind, reason/count and oldest first-seen age,
-expanding to recovery/item links; rows also carry flag chips.
+Flag rows lead with the work title, repository and linked PR, then a plain sentence, who
+acts next and the oldest first-seen age in one unit. `/v1/flags` names flagged executions
+in `subjects`, so off-page work keeps its title. Flags on one PR or item share a row;
+flags without work share one when they say the same thing. Rows needing the owner come
+first and are highlighted, then Captain, writer and informational rows; past 20 they fold.
+Collapsed rows wrap rather than clip and omit hashes, IDs and raw timestamps. Expanding one
+shows the recorded evidence, recovery, IDs and timestamp with copy buttons. Flag names and
+default actors live in `operator-format.js`; work rows carry the same names as chips.
 
 Captain liveness comes from the server, never browser inference. Live Captains precede
 stale ones; ended Captains sit in a collapsed disclosure. Show heartbeat, wakes and
 focus/handoff; show compactions only when the runtime reports a verified count.
 Full-width desktop Captain and work rows stay on one line. Stable colored helmets
 identify Captains across active and completed work and link only eligible recorded
-chats; Copilot app, Codex and Claude Code runtimes show their vendors' unmodified app icons
+chats. Each open Captain reserves a distinct helmet color until it ends, saved per browser
+so reloads, tabs and views agree; ended Captains use a color derived from their ID. The short
+ID stays visible or appears on hover and focus. Copilot app, Codex and Claude Code runtimes show their vendors' unmodified app icons
 (sources and terms in `server/assets/runtime-icons/SOURCES.md`), other tooling a
 generic named glyph. Work rows reserve fixed icon slots before the title so the
 helmet and tool icon align even when titles truncate. Captain rows alone show reported machine markers,

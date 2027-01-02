@@ -5,7 +5,7 @@ flags from what it posts; it also keeps deduplicated flaky-test suspicion flags 
 Local check results are reported, never gated on.
 """
 
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, redirect_stderr, redirect_stdout
 from datetime import UTC, datetime
 from functools import partial
 import json
@@ -34,7 +34,9 @@ from .local_checks import CheckCommandError, run_check
 from .muster import direct_config, resolve_home
 from .json_utils import print_json, unique_object
 from .priority import foreground_priority
-from .reconciler_status import LIVE_LOCK, STATE_LOCK, PassReceipt, reconcile_status, timestamp
+from .reconciler_status import (
+    LIVE_LOCK, STATE_LOCK, PassReceipt, holder_description, reconcile_status, timestamp,
+)
 from .tool_path import distrust_writer_directories
 from .transitions import item_branch
 from .validation import Phase, PreOutcome
@@ -45,6 +47,8 @@ PASS_SECONDS = 120
 HEARTBEAT_SECONDS = 60
 # GitHub may rate-limit without saying for how long.
 BACKOFF_SECONDS = 60
+# Newest base-branch commits searched for a pass after a failed post-merge check.
+RECOVERY_COMMITS = 20
 MAX_REASON = 4000
 MAX_CONFIG_BYTES = 1024 * 1024
 _HIDDEN = {"PHALANX_RUNNER_TOKEN", "PHALANX_OWNER_TOKEN", "PHALANX_GITHUB_TOKEN"}
@@ -124,6 +128,7 @@ class Reconciler:
         self.pass_receipt = None
         self.ledger = Ledger(self.state / LEDGER)
         self.base_runs = {}
+        self.base_checks = {}
         for repo, mapping in config.get("repositories", {}).items():
             check = mapping.get("post_merge_check")
             if check is not None and (not isinstance(check, str) or not check.strip() or len(check) > 255):
@@ -142,7 +147,7 @@ class Reconciler:
         missing_repositories = {}
         self.ledger = Ledger.load(self.state / LEDGER)
         self.ledger.prune(datetime.now(UTC))
-        self.base_runs, links = {}, {}
+        self.base_runs, self.base_checks, links = {}, {}, {}
         for execution in self.executions(errors):
             self.heartbeat()
             try:
@@ -473,7 +478,8 @@ class Reconciler:
                 check = self.config["repositories"][repo].get("post_merge_check")
                 # Deployment outages must not delay recording the merge itself.
                 if check and execution.get("outcome") == "checked_in":
-                    body["deployment"] = self.deployment(github, pull.merge_commit_sha, check, base)
+                    body["deployment"] = self.deployment(
+                        github, repo, pull.merge_commit_sha, check, base, execution.get("deployment"))
             draft_only = execution["publication_mode"] == "draft"
             if pull.state == "open" and not draft_only and execution.get("outcome") != "ready_for_check_in":
                 policy = self.policy(repo, policies)
@@ -589,19 +595,36 @@ class Reconciler:
                                            f"base:{tip}", url, at)
         return resolutions
 
-    @classmethod
-    def deployment(cls, github, commit, name, base):
-        state = cls.check_state(github, commit, name)
-        if state == "failed":
+    def deployment(self, github, repo, commit, name, base, previous=None):
+        result = {"commit": commit, "check_name": name, "state": self.check_state(github, commit, name)}
+        if result["state"] == "pending" and previous and all(
+                previous.get(key) == value for key, value in dict(result, state="failed").items()):
+            result["state"] = "failed"  # A rerun in progress is not a pass.
+        if result["state"] == "failed":
             # A fix or revert lands as a later commit; this commit's own check may never pass.
             try:
-                tip = github.get_branch_tip(base)
-                if (tip != commit and cls.check_state(github, tip, name) == "deployed"
-                        and github.is_on_branch(commit, tip)):
-                    state = "deployed"
+                recovered_by = self.recovery(github, repo, commit, name, base)
             except GitHubError:
-                pass  # Report the known failure; a later pass retries recovery.
-        return {"commit": commit, "check_name": name, "state": state}
+                recovered_by = None  # Report the known failure; a later pass retries recovery.
+            if recovered_by:
+                result.update(state="deployed", recovered_by=recovered_by)
+        return result
+
+    def recovery(self, github, repo, commit, name, base):
+        """The newest later base-branch commit that contains this one and passes the check, or None."""
+        # Failed merges in one repo share the branch's history and check reads for the pass.
+        history_key = repo, base
+        if history_key not in self.base_checks:
+            self.base_checks[history_key] = github.get_recent_first_parents(base)[:RECOVERY_COMMITS]
+        for later in self.base_checks[history_key]:
+            if later == commit:
+                return None
+            check_key = repo, later, name
+            if check_key not in self.base_checks:
+                self.base_checks[check_key] = self.check_state(github, later, name)
+            if self.base_checks[check_key] == "deployed":
+                return later if github.is_on_branch(commit, later) else None
+        return None
 
     @staticmethod
     def check_state(github, commit, name):
@@ -727,7 +750,7 @@ class Reconciler:
         if failures:
             raise ReconcilerError(f"notify_command failed: {'; '.join(failures)}")
 
-    def run(self, stop, interval=PASS_SECONDS, once=False):
+    def run(self, stop, interval=PASS_SECONDS, once=False, log=None):
         """Run passes while holding the state directory, so no other reconciler removes its scratch."""
         foreground_priority()
         with ExitStack() as stack:
@@ -738,14 +761,20 @@ class Reconciler:
                 raise ReconcilerError(f"Cannot lock the reconciler state directory: {error}") from None
             if not held:
                 raise ReconcilerError(f"Another reconciler is using {self.state}; state lock held. "
+                                      f"{holder_description(self.state)} "
                                       "Run reconcile --status from the intended client before restarting.")
+            receipt = PassReceipt(self.state)
             if not once:
                 try:
-                    self.pass_receipt = PassReceipt(self.state)
                     stack.enter_context(wait_file_lock(self.state / LIVE_LOCK, timeout=2))
+                    self.pass_receipt = receipt
                 except OSError as error:
                     raise ReconcilerError(f"Cannot publish reconciler liveness: {error}") from error
             try:
+                if log is not None:
+                    output = stack.enter_context(log.open("a", encoding="utf-8", buffering=1))
+                    stack.enter_context(redirect_stdout(output))
+                    stack.enter_context(redirect_stderr(output))
                 return self._run(stop, interval, once)
             finally:
                 self.pass_receipt = None
@@ -782,18 +811,31 @@ def configure_reconcile_parser(parser):
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--once", action="store_true", help="run one pass and exit")
     mode.add_argument("--status", action="store_true", help="verify the live reconciler and its latest pass")
+    mode.add_argument("--restart", action="store_true", help="restart and verify a configured Windows task")
+    parser.add_argument("--log", type=Path, help="private pass log opened after acquiring the state lock")
     parser.add_argument("--since", type=timestamp, help="with --status, require a process started after this timestamp")
     parser.add_argument("--windows-task", help="with --status, also check the named Windows scheduled task")
 
 
 def run_reconcile(args):
-    if args.status:
+    restart = getattr(args, "restart", False)
+    log = getattr(args, "log", None)
+    if args.status or restart:
         state = args.state
         if state is None:
             if args.config is not None:
                 raise ReconcilerError("Pass --state with an explicit --config")
             state = resolve_home(args.home) / "reconciler"
-        result = reconcile_status(state.resolve(), since=args.since, windows_task=args.windows_task)
+        if log is not None:
+            raise ReconcilerError("--log applies only when running the reconciler")
+        if restart:
+            if not args.windows_task or args.since is not None:
+                raise ReconcilerError("--restart requires --windows-task and sets its own cutoff")
+            from .reconciler_status import restart_windows_task
+
+            result = restart_windows_task(state.resolve(), args.windows_task)
+        else:
+            result = reconcile_status(state.resolve(), since=args.since, windows_task=args.windows_task)
         print_json(result)
         return 0 if result["ok"] else 1
     if args.since is not None or args.windows_task is not None:
@@ -804,19 +846,29 @@ def run_reconcile(args):
             args.state = home / "reconciler"
     if args.state is None:
         raise ReconcilerError("Pass --state with an explicit --config")
-    config = load_reconciler_config(args.config)
-    github_token = os.environ.get("PHALANX_GITHUB_TOKEN")
-    if not github_token:
-        raise ReconcilerError("Set PHALANX_GITHUB_TOKEN for the reconciler")
-    runner_token = os.environ.get("PHALANX_RUNNER_TOKEN")
-    if not runner_token:
-        raise ReconcilerError("Set PHALANX_RUNNER_TOKEN for the reconciler")
-    reconciler = Reconciler(config, args.state, APIClient(config["base_url"], runner_token),
-                            github_token=github_token, notify=command_notifier(config.get("notify_command")),
-                            config_path=args.config)
     try:
-        result = reconciler.run(threading.Event(), once=args.once)
+        config = load_reconciler_config(args.config)
+        github_token = os.environ.get("PHALANX_GITHUB_TOKEN")
+        if not github_token:
+            raise ReconcilerError("Set PHALANX_GITHUB_TOKEN for the reconciler")
+        runner_token = os.environ.get("PHALANX_RUNNER_TOKEN")
+        if not runner_token:
+            raise ReconcilerError("Set PHALANX_RUNNER_TOKEN for the reconciler")
+        reconciler = Reconciler(config, args.state, APIClient(config["base_url"], runner_token),
+                                github_token=github_token, notify=command_notifier(config.get("notify_command")),
+                                config_path=args.config)
+        result = reconciler.run(threading.Event(), once=args.once, log=log)
     except KeyboardInterrupt:
         print("reconciler stopped", file=sys.stderr)
         return 0
+    except (OSError, ReconcilerError) as error:
+        if log is not None:
+            # Task Scheduler can discard stderr. Keep startup errors available independently
+            # of the pass log, which can itself be locked or inaccessible.
+            try:
+                with (args.state / "reconciler-startup-errors.log").open("a", encoding="utf-8") as output:
+                    print(f"{datetime.now(UTC).isoformat()} {error}", file=output)
+            except OSError as diagnostic_error:
+                print(f"Cannot record reconciler startup error: {diagnostic_error}", file=sys.stderr)
+        raise
     return 1 if result["errors"] else 0
