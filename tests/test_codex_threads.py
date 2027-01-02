@@ -3,14 +3,16 @@ import json
 import importlib.util
 import os
 from pathlib import Path
+import shutil
 import socket
 import subprocess
 import sys
 import tempfile
 from threading import Barrier, Thread
 import unittest
+from unittest import mock
 
-from phalanx import codex_socket, codex_threads, shift, shift_cli
+from phalanx import codex_install, codex_socket, codex_threads, shift, shift_cli
 from phalanx.charter import ShiftError
 
 
@@ -38,6 +40,12 @@ for line in sys.stdin:
             print(json.dumps({"id": message["id"], "error": {"code": -32601}}), flush=True)
             continue
         result = {"status": state["readiness"]}
+    elif method == "experimentalFeature/list":
+        if "features" not in state:
+            print(json.dumps({"id": message["id"], "error": {
+                "code": -32600, "message": f"Invalid request: unknown variant `{method}`"}}), flush=True)
+            continue
+        result = {"data": [{"name": name, "enabled": on} for name, on in state["features"].items()]}
     elif method == "thread/list":
         result = {"data": [{"id": t["id"], "cwd": t["cwd"]} for t in state["threads"]
                            if t["cwd"] in params["cwd"] and t["turns"]],
@@ -164,6 +172,11 @@ class CodexSocketTest(unittest.TestCase):
                     for _ in range(2):
                         self.assertEqual(codex_threads.readiness(socket_path=path), {
                             "app_server": "reachable", "windows_sandbox": "ready", "blocker": None})
+                    if os.name == "nt":
+                        with codex_threads.AppServer(None, 5, socket_path=path) as client:
+                            self.assertEqual(codex_install.peer_process(client),
+                                             codex_install.process_image(os.getpid()))
+                        del calls[-2:]
                 finally:
                     server.shutdown()
                     thread.join(2)
@@ -332,6 +345,109 @@ class CodexThreadTest(unittest.TestCase):
         self.assertEqual(credential.read_bytes(), original)
         self.assertEqual(calls[-1][1]["body"]["action"], "runtime_recovered")
         self.assertEqual(calls[-1][1]["body"]["captain_id"], "successor-captain")
+
+    def installation(self, name, *, host=True):
+        directory = self.root / name
+        directory.mkdir()
+        (directory / "codex.exe").touch()
+        if host:
+            (directory / codex_install.COMMAND_HOST).touch()
+        return directory
+
+    def readiness_from(self, image, command_line="codex.exe app-server", **state):
+        self.state.write_text(json.dumps({**self.recorded(), "readiness": "ready", **state}), encoding="utf-8")
+        peer = image and (str(image), command_line)
+        with mock.patch.object(codex_install, "peer_process", return_value=peer):
+            return codex_threads.readiness(command=self.command, timeout=30)
+
+    def test_removed_installation_blocks_a_reachable_server(self):
+        enabled = {"code_mode_host": True}
+        removed = self.readiness_from(self.root / "removed" / "codex.exe", features=enabled)
+        self.assertEqual((removed["app_server"], removed["windows_sandbox"]), ("stale_installation", "ready"))
+        self.assertIn("installed executable is missing", removed["blocker"])
+        self.assertIn("Recover a stale Windows app-server", removed["blocker"])
+        partial = self.installation("partial", host=False) / "codex.exe"
+        hostless = self.readiness_from(partial, features=enabled)
+        self.assertEqual(hostless["app_server"], "stale_installation")
+        self.assertIn(codex_install.COMMAND_HOST, hostless["blocker"])
+        for result in (removed, hostless):
+            self.assertLessEqual(len(result["blocker"]), 512)
+            self.assertNotIn(str(self.root), result["blocker"])
+        # The installation repair outranks a sandbox symptom.
+        both = self.readiness_from(partial, features=enabled, readiness="updateRequired")
+        self.assertEqual(both["app_server"], "stale_installation")
+
+    def test_healthy_or_unknown_installations_stay_eligible(self):
+        healthy = {"app_server": "reachable", "windows_sandbox": "ready", "blocker": None}
+        enabled = {"code_mode_host": True}
+        current = self.installation("current") / "codex.exe"
+        hostless = self.installation("hostless", host=False) / "codex.exe"
+        packaged = self.installation("package", host=False)
+        (packaged / "bin").mkdir()
+        (packaged / "codex-resources").mkdir()
+        (packaged / "bin" / "codex.exe").touch()
+        (packaged / "codex-resources" / codex_install.COMMAND_HOST).touch()
+        cases = {
+            "current installation": (current, {"features": enabled}),
+            "package layout": (packaged / "bin" / "codex.exe", {"features": enabled}),
+            "host feature off": (hostless, {"features": {"code_mode_host": False}}),
+            "uninspectable process or remote transport": (None, {"features": enabled}),
+            "relay": (self.root / "gone" / "ssh.exe", {"features": enabled}),
+            "remote host": (hostless, {"features": enabled,
+                                       "command_line": "codex.exe app-server --code-mode-host=https://host"}),
+            "unreadable command line": (hostless, {"features": enabled, "command_line": None}),
+        }
+        for name, (image, options) in cases.items():
+            with self.subTest(name):
+                self.assertEqual(self.readiness_from(image, **options), healthy)
+        state = self.recorded()
+        del state["features"]
+        self.state.write_text(json.dumps(state), encoding="utf-8")
+        self.assertEqual(self.readiness_from(hostless), healthy)
+        denied = PermissionError(13, "Access is denied")
+        with mock.patch.object(codex_install.os, "stat", side_effect=denied):
+            self.assertIsNone(codex_install._exists(current))
+
+    @unittest.skipUnless(os.name == "nt", "Windows process inspection")
+    def test_process_image_keeps_the_path_an_updater_moved(self):
+        installed = self.root / "installed"
+        installed.mkdir()
+        executable = installed / "codex.exe"
+        shutil.copy(Path(os.environ["SystemRoot"]) / "System32" / "PING.EXE", executable)
+        process = subprocess.Popen([str(executable), "-n", "60", "127.0.0.1"], stdout=subprocess.DEVNULL)
+        try:
+            image, command_line = codex_install.process_image(process.pid)
+            self.assertIs(codex_install._exists(image), True)
+            self.assertIn("-n 60", command_line)
+            executable.rename(self.root / "moved.exe")
+            installed.rmdir()
+            image, _ = codex_install.process_image(process.pid)
+            self.assertEqual(os.path.basename(image), "codex.exe")
+            self.assertIs(codex_install._exists(image), False)
+        finally:
+            process.kill()
+            process.wait()
+        self.assertIsNone(codex_install.process_image(0))
+
+    def test_replacing_a_stale_server_resumes_the_same_native_thread(self):
+        self.seed("bound-thread", self.launch["kickoff"])
+        self.state.write_text(json.dumps({**self.recorded(), "readiness": "ready",
+                                          "features": {"code_mode_host": True}}), encoding="utf-8")
+        api, config, args, calls = self.cli_fixture(session="bound-thread")
+        args.resume_after = "turn-1"
+        removed, current = self.root / "removed" / "codex.exe", self.installation("current") / "codex.exe"
+        with mock.patch.object(codex_install, "peer_process", return_value=(str(removed), "")) as peer:
+            with self.assertRaisesRegex(ShiftError, "installed executable is missing"):
+                shift_cli._codex_thread_command(api, config, args)
+            self.assertEqual(calls[-1][1]["body"]["action"], "runtime_failed")
+            self.assertNotIn("turn/start", [method for method, _ in self.recorded()["calls"]])
+            peer.return_value = (str(current), "")
+            result = shift_cli._codex_thread_command(api, config, args)
+        self.assertEqual((result["thread"]["session_id"], result["thread"]["recovery"]), ("bound-thread", "started"))
+        self.assertEqual(result["writer"]["session_id"], "bound-thread")
+        self.assertEqual([thread["id"] for thread in self.recorded()["threads"]], ["bound-thread"])
+        self.assertNotIn("thread/start", [method for method, _ in self.recorded()["calls"]])
+        self.assertFalse(any(call.get("method") == "PATCH" for _, call in calls))
 
     def test_missing_confirmed_thread_cannot_be_replaced_by_nonce_search(self):
         self.seed("other-thread", self.launch["kickoff"])

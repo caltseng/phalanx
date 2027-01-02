@@ -98,6 +98,14 @@ An unavailable socket calls for checking the configured path, installed CLI and 
 A handshake error calls for checking the configured JSONL or WebSocket transport.
 Phalanx leaves Windows provisioning and security settings with the operator.
 
+On Windows, a desktop app update can remove the installation a persistent app-server was started from.
+The server still answers and reports `ready`, but native commands fail. For the Unix socket transport,
+readiness finds the process that owns the connected socket and reports `stale_installation` when its
+original executable is gone, or when its `code_mode_host` feature is enabled and
+`codex-code-mode-host.exe` is absent from that installation. A process it cannot inspect, a relay, an
+explicit `codex_app_server` command, a remote command host or an older server without that feature
+list is not blocked by this check.
+
 Keep the launch file locally. A normal rerun checks only the bound thread if the writer is confirmed.
 When a confirmed writer reports native execution failure, verify the affected turn in the visible thread
 and rerun the original `codex-thread` command with `--resume-after TURN_ID`. This records the failure
@@ -106,6 +114,39 @@ It verifies the current binding and local nonce, resumes the same thread and sen
 after the named finished turn. If a newer turn is present, reconcile it in the native app. On older
 app-servers without paginated turns, continue the verified bound thread in the native app and record
 the recovery with `shift action`. Keep the writer, credential and worktree throughout.
+
+### Recover a stale Windows app-server
+
+The operator, or a Captain with authority over that service, replaces only the affected process:
+
+1. Identify it. Its command line has `app-server --listen` with this shift config's socket, and its
+   executable path isn't the one found in step 2. Record the full arguments, including every `-c` sandbox
+   setting, and its `CODEX_HOME`:
+
+   ```powershell
+   Get-CimInstance Win32_Process -Filter "Name like 'codex%'" | Format-List ProcessId, ExecutablePath, CommandLine
+   ```
+
+2. Find the current executable and confirm that the command host is beside it. Finish a pending app
+   update through the app first if either file is missing.
+
+   ```powershell
+   $resources = Join-Path (Get-AppxPackage OpenAI.Codex).InstallLocation 'app\resources'
+   Get-Item "$resources\codex.exe", "$resources\codex-code-mode-host.exe"
+   ```
+
+3. Let any turn that is still making progress finish. Stop that one process ID, leaving the desktop
+   app and its own app-server running.
+4. Start `$resources\codex.exe` as the same user, the way the service normally starts, with the recorded
+   arguments and `CODEX_HOME`. The same socket, account, sandbox setting and native sessions carry over.
+   Update any startup entry that names a versioned package path.
+5. Run `phx shift codex-readiness`. Continue when `app_server` is `reachable` and `blocker` is null.
+   The next heartbeat then restores pickup.
+6. Verify execution. For each confirmed writer whose turn failed, rerun its original `codex-thread`
+   command with `--resume-after TURN_ID` as above, and watch the same thread complete `work status`.
+   With no affected writer, use the [isolated launch](#owner-verification-before-codex-intake).
+
+Don't replace the writers, copy files into the removed package or change sandbox and trust settings.
 
 ## Owner verification before Codex intake
 
