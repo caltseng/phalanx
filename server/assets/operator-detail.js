@@ -242,12 +242,13 @@
         if (!observed) missing.push("observed duration");
         if (!credits && !estimate) missing.push("credits");
       }
-      box.append(h("h5", { text: title }), h("p", { class: "usage-lead" }, joined([
+      const lead = joined([
         estimate?.amount && costNode(estimate.amount),
         credits && h("span", {}, quantityDetails(credits),
           " · " + label(subtotal.credits_status || (subtotal.status === "observed" ? "final" : "provisional"))),
         total, models.join(", "), observed && observed + " observed"
-      ])), facts([...(included.length ? counts : []), ...agentRows(included)]));
+      ]);
+      box.append(h("h5", { text: title }), lead.length ? h("p", { class: "usage-lead" }, lead) : "", facts([...(included.length ? counts : []), ...agentRows(included)]));
       for (const note of [coverageNote(included), estimateNote(estimate), included.length ? missingNote(missing) : null,
         h("p", { class: "faint", text: label(subtotal.status) +
           ` · ${subtotal.covered_sessions}/${rows.length} sessions covered` })]) if (note) box.append(note);

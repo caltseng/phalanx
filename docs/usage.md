@@ -4,7 +4,7 @@ Scribe leads with estimated cost, total tokens, models and duration, then token 
 values on hover or focus. Session details expand. Duration sums
 observation windows, not active time. Totals stay provisional until all snapshots reach ownership
 end without a later failure. Credits require compatible provider and units; estimates are labelled.
-Never derive credits from tokens or add cache and reasoning to input/output. Writer self-review
+Never derive credits from tokens or add reasoning to output. Writer self-review
 counts; Captain and shared reviewer time does not.
 [Provider quota monitoring](work-items.md#provider-quota-monitoring) is separate.
 
