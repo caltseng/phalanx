@@ -226,6 +226,11 @@ func (h *Handler) serveScoutStatus(w http.ResponseWriter, r *http.Request, q *re
 	h.respond(w, 200, result, err)
 }
 
+func (h *Handler) serveScoutImports(w http.ResponseWriter, r *http.Request, q *requestState) {
+	result, err := h.App.ScoutImports(q.ctx)
+	h.respond(w, 200, result, err)
+}
+
 var serveScoutSettings = withBody(contract.ValidateScoutSettings,
 	func(h *Handler, q *requestState, request contract.ScoutSettings) (any, error) {
 		request.Actor = q.actor

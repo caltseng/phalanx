@@ -120,6 +120,7 @@ PUT /operator/api/issue-scout/settings
 POST /operator/api/issue-scout/{repositoryID}/{number}/decision`, "owner local", "Owner token required"},
 	{`
 GET /v1/issue-scout
+GET /v1/issue-scout/imports
 GET /v1/flags
 GET /v1/operator/executions
 GET /v1/operator/execution-pages

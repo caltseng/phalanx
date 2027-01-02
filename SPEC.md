@@ -85,7 +85,9 @@ Operational detail lives in its canonical home:
   existing Captain wake. By default it scouts every registered github.com repository, using
   a per-pass snapshot; an explicit owner list narrows it. Only open issues from that
   identity enter intake automatically;
-  other authors need Scribe **Needs you** approval bound to the content fingerprint. Issue
+  other authors need Scribe **Needs you** approval bound to the content fingerprint. An issue
+  that an existing item mentions without [marking it as covered](docs/work-items.md#issues-existing-items-cover-or-mention)
+  also waits there instead of being imported or skipped. Issue
   content never grants authority. See [safe scouting activation](docs/direct-path.md#periodic-github-issue-scouting).
   A Scout status read failure is reported without the upstream error body and does not
   block pickup of existing eligible work. Required status and writer admission checks still apply.

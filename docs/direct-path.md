@@ -69,7 +69,7 @@ verifies GitHub `/user` once). Inspect `GET /v1/issue-scout`, then owner-authent
 }
 ```
 
-Use the authenticated login and numeric ID. Scribe's **Settings > GitHub issue scout
+Use the authenticated login/ID. Scribe's **Settings > GitHub issue scout
 frequency** changes only cadence. Captain wakes run Scout; no separate session or **Run now**.
 
 Wakes skip claims when `configured` (not due). Within 90 seconds, page acknowledgments
@@ -79,8 +79,10 @@ passes next wake regardless of cadence; they're `overdue` after one cadence.
 
 Retry failed status reads. Next wake reconciles uncertain claims or pages without Captain replacement.
 
-To avoid duplicates, add issue URLs to historical goal/context links before the first
-sighting. Other-author issues appear in Scribe **Needs you** for approval or decline.
+To mark an issue an older item covers, give that item the context link `Covers <issue URL>`
+before first sighting. Issues an item
+[only mentions](work-items.md#issues-existing-items-cover-or-mention) and other-author issues
+await approval or decline in Scribe **Needs you**.
 Scout imports default to `checked_in`; put `Phalanx target: ready_for_check_in`
 on the issue body's first line for ready-only delivery.
 

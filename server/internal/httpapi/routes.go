@@ -96,6 +96,7 @@ var routes = []routeSpec{
 	{"/v1/writer/merge-request", "POST", "writerMergeRequest", writerOnly, noOrigin, jsonBody, serveWriterMergeRequest},
 	{"/v1/writer/usage", "POST", "writerUsage", writerOnly, noOrigin, jsonBody, (*Handler).serveWriterUsage},
 	{"/v1/issue-scout", "GET", "scoutStatus", boardReader, noOrigin, noOptions, (*Handler).serveScoutStatus},
+	{"/v1/issue-scout/imports", "GET", "scoutImports", boardReader, noOrigin, noOptions, (*Handler).serveScoutImports},
 	{"/v1/issue-scout/settings", "PUT", "scoutSettings", ownerOnly, browserOrigin, jsonBody, serveScoutSettings},
 	{"/v1/issue-scout/claim", "POST", "scoutClaim", ownerRunner, noOrigin, jsonBody, serveScoutClaim},
 	{"/v1/flags", "PUT", "flagWrite", ownerRunner, noOrigin, jsonBody, serveFlagWrite},

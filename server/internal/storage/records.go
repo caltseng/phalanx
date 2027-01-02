@@ -440,6 +440,12 @@ type ScoutSource struct {
 
 type HistoricalIssueItem struct{ ID, Request string }
 
+type ScoutImport struct {
+	RepositoryID         string
+	Number               int64
+	URL, ItemID, Request string
+}
+
 type UsageRecord struct {
 	Sequence                  int64
 	ObservedAt                string
