@@ -33,6 +33,8 @@ BOARD_BREAKPOINTS = (1100, 960, 760, 480, 340)  # operator-board.css, inclusive 
 BOARD_VIEWPORTS = ((1920, False),) + tuple(
     (width, True) for edge in BOARD_BREAKPOINTS for width in (edge + 1, edge)
 )
+# The owner fixture checks the handoff controls, whose column layout differs on wide screens.
+WIDE_FIXTURE = "operator-create-fixture.html?owner"
 TIMEOUT = 180
 # Skipped by the default blocking run; --quarantined-only or an explicit name runs them.
 QUARANTINED_FIXTURES = {
@@ -294,7 +296,8 @@ def main(names, *, quarantined_only=False):
             if not names and name in QUARANTINED_FIXTURES:
                 print(f"{name} (800px): SKIP: {QUARANTINED_FIXTURES[name]}", flush=True)
                 continue
-            viewports = BOARD_VIEWPORTS if name == "operator-board-fixture.html" else ((800, False),)
+            viewports = (BOARD_VIEWPORTS if name == "operator-board-fixture.html"
+                         else ((800, False), (1920, False)) if name == WIDE_FIXTURE else ((800, False),))
             for width, header_only in viewports:
                 outcome = run_fixture(port, origin, name, width, header_only=header_only)
                 print(f"{name} ({width}px): {outcome}", flush=True)

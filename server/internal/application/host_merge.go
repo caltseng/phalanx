@@ -3,6 +3,9 @@ package application
 import (
 	"context"
 	"encoding/json"
+	"sort"
+	"strings"
+	"time"
 
 	"github.com/caltseng/phalanx/server/internal/contract"
 	"github.com/caltseng/phalanx/server/internal/storage"
@@ -15,6 +18,7 @@ const (
 	mergeRefused   = "refused"
 
 	hostMergeAuthorizationFlag = "host_merge_authorization"
+	hostMergeUnconfiguredFlag  = "host_merge_unconfigured"
 )
 
 // AuthorizeMerge records the owner's permission. Only the HTTP owner policy reaches it; actor is
@@ -183,6 +187,42 @@ func hostMergeGate(tx storage.Tx, writer storage.WriterRecord, row storage.Execu
 	return err
 }
 
+// hostMergeCaptains lists the live Captains allowed to answer an execution's merge request, and those
+// of them whose machine can: its configuration has the repository and its workspace is writable.
+func hostMergeCaptains(tx storage.Tx, executionID, repositoryID string, live map[string]storage.Captain,
+	now time.Time) (allowed, able []string, err error) {
+	allowed, able = []string{}, []string{}
+	for id, captain := range live {
+		err := requireHandoffCaptain(tx, executionID, id, now)
+		if _, refused := err.(*Conflict); refused {
+			continue
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+		allowed = append(allowed, id)
+		pickup, err := captainPickup(captain)
+		if err != nil {
+			return nil, nil, err
+		}
+		_, configured := pickup.Repositories[repositoryID]
+		// A Captain that has not reported its configuration yet does so on its next wake.
+		unreported := pickup.CharterRepositories == nil && len(pickup.Repositories) == 0
+		if (configured || unreported) && !pickup.WorkspaceReadOnly {
+			able = append(able, id)
+		}
+	}
+	sort.Strings(allowed)
+	sort.Strings(able)
+	return allowed, able, nil
+}
+
+// pendingMergeRequest adds the Captains whose wake should list the request.
+type pendingMergeRequest struct {
+	openMergeRequest
+	CaptainIDs []string `json:"captain_ids"`
+}
+
 // MergeAuthorizations lists the owner's choices and the requests still waiting for the host.
 func (a *App) MergeAuthorizations(ctx context.Context) (any, error) {
 	var result any
@@ -195,13 +235,22 @@ func (a *App) MergeAuthorizations(ctx context.Context) (any, error) {
 		if err != nil {
 			return err
 		}
-		requests := make([]openMergeRequest, 0, len(rows))
+		now := a.Clock().UTC()
+		_, live, err := liveSnapshot(tx, now)
+		if err != nil {
+			return err
+		}
+		requests := make([]pendingMergeRequest, 0, len(rows))
 		for _, row := range rows {
 			request, err := inspectMergeRequest(tx, row)
 			if err != nil {
 				return err
 			}
-			requests = append(requests, request)
+			_, able, err := hostMergeCaptains(tx, row.ExecutionID, request.RepositoryID, live, now)
+			if err != nil {
+				return err
+			}
+			requests = append(requests, pendingMergeRequest{request, able})
 		}
 		result = map[string]any{"authorizations": authorizations, "requests": requests}
 		return nil
@@ -344,8 +393,9 @@ func recordHostMerge(tx storage.Tx, request storage.MergeRequest, now string) er
 }
 
 // hostMergeFlags gives the owner one action per waiting PR; it clears itself once the owner allows
-// the merge or the PR can no longer merge.
-func hostMergeFlags(tx storage.Tx, executionID string) ([]FlagView, error) {
+// the merge or the PR can no longer merge. An allowed merge that no responsible Captain's machine can
+// run raises its own flag instead of waiting silently.
+func hostMergeFlags(tx storage.Tx, executionID string, live map[string]storage.Captain, now time.Time) ([]FlagView, error) {
 	rows, err := tx.OpenMergeRequests(executionID)
 	if err != nil {
 		return nil, err
@@ -356,15 +406,30 @@ func hostMergeFlags(tx storage.Tx, executionID string) ([]FlagView, error) {
 		if err != nil {
 			return nil, err
 		}
-		if request.Blocked != nil || request.Authorization != nil {
+		if request.Blocked != nil {
+			continue
+		}
+		subject := contract.FlagKey{ItemID: row.ItemID, ExecutionID: row.ExecutionID}
+		if request.Authorization != nil {
+			allowed, able, err := hostMergeCaptains(tx, row.ExecutionID, request.RepositoryID, live, now)
+			if err != nil {
+				return nil, err
+			}
+			// Without any live Captain, no_live_captain already says so.
+			if len(allowed) != 0 && len(able) == 0 {
+				result = append(result, serverFlag(hostMergeUnconfiguredFlag,
+					"The allowed merge of "+row.PRURL+" cannot start: repository "+request.RepositoryID+
+						" is not configured in a writable workspace on the machine of Captain "+strings.Join(allowed, ", "),
+					"Configure the repository there with `python -m phalanx onboard` and heartbeat that Captain. If that isn't "+
+						"possible, ask the owner to hand the item to a live Captain that has it", row.RequestedAt, subject, false))
+			}
 			continue
 		}
 		result = append(result, serverFlag(hostMergeAuthorizationFlag,
 			"Your permission is needed to merge "+row.PRURL+" at "+firstRunes(row.Head, 12)+
 				": its writer cannot sign in to GitHub, so the host would merge it",
 			"The owner allows this PR in Scribe or runs `phx merge allow --item "+row.ItemID+"`; "+
-				"the host still requires every check, review and protection", row.RequestedAt,
-			contract.FlagKey{ItemID: row.ItemID, ExecutionID: row.ExecutionID}, true))
+				"the host still requires every check, review and protection", row.RequestedAt, subject, true))
 	}
 	return result, nil
 }
