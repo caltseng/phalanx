@@ -121,6 +121,7 @@ type Tx interface {
 	OperatorCurrentItem(itemID string) (OperatorRow, error)
 	OperatorExecution(executionID string) (OperatorRow, error)
 	OperatorItemTitles(ids []string) ([]OperatorItemTitle, error)
+	FlagSubjects(executionIDs []string) ([]FlagSubject, error)
 	OperatorGroupExists(label string) (bool, error)
 	OperatorGroup(label string, after *OperatorCursor, limit int) ([]OperatorRow, error)
 	OperatorBrief(itemID string) (*string, *string, error)

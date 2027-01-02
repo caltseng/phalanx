@@ -260,6 +260,11 @@ class HandoffTest(ShiftFixture, unittest.TestCase):
         launch = self.launched()
         self.handed(launch["item_id"])
         self.assertEqual(self.handed(launch["item_id"], to=self.source)["items"][0]["limits"], [])
+        # That holds only for the launcher, not for another Captain recovering the item.
+        self.expire(self.source)
+        with self.assertRaisesRegex(ValueError, "handed over while busy"):
+            self.replace(launch, self.captain("recovering-session"))
+        self.assertEqual(self.heartbeat(self.source)[0], 200)
         self.assertEqual(self.replace(launch, self.source)["writer"]["captain_id"], self.source)
 
     def test_shift_handoff_leaves_work_another_captain_recovered(self):

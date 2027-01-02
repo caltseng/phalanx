@@ -472,7 +472,7 @@ func (a *App) RegisterWriter(ctx context.Context, itemID, executionID string, re
 			if !request.ReplacedStopped {
 				return &Conflict{"Replacing a writer requires attesting that its session is stopped"}
 			}
-			if err := requireInheritedStop(tx, *current); err != nil {
+			if err := requireInheritedStop(tx, *current, request.CaptainID); err != nil {
 				return err
 			}
 			if err := a.releaseWriter(tx, *current, "replaced", nil); err != nil {
@@ -727,10 +727,11 @@ func (a *App) authorizeWriter(tx storage.Tx, writer storage.WriterRecord, captai
 
 // requireInheritedStop keeps a writer that came with an owner handoff until its stop is on record.
 // Launch clients attest every replacement, and its new Captain may be unable to see that session.
-func requireInheritedStop(tx storage.Tx, writer storage.WriterRecord) error {
+// The Captain that launched the writer attests its own session as usual.
+func requireInheritedStop(tx storage.Tx, writer storage.WriterRecord, captainID string) error {
 	handoff, err := currentHandoff(tx, writer.ExecutionID)
 	if err != nil || handoff == nil || !sameText(handoff.WriterID, &writer.ID) ||
-		sameText(handoff.SourceCaptainID, &handoff.DestinationCaptainID) || writer.State == "stopped" {
+		sameText(handoff.SourceCaptainID, &captainID) || writer.State == "stopped" {
 		return err
 	}
 	return &Conflict{"Writer " + writer.ID + " was handed over while " + writer.State +
@@ -804,7 +805,7 @@ func (a *App) WithdrawWriter(ctx context.Context, itemID, executionID string, re
 			if writer.ConfirmedAt != nil && !request.Stopped {
 				return &Conflict{"Withdrawing a confirmed writer requires attesting that its session is stopped"}
 			}
-			if err := requireInheritedStop(tx, writer); err != nil {
+			if err := requireInheritedStop(tx, writer, request.CaptainID); err != nil {
 				return err
 			}
 			reason := "withdrawn by Captain " + request.CaptainID + ": " + request.Reason

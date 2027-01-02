@@ -196,7 +196,8 @@
       return {
         kind: row.kind, itemId: row.item_id, executionId: row.execution_id, captainId: row.captain_id,
         reason: row.reason, recovery: row.recovery, firstSeen: row.first_seen,
-        notifyOwner: row.notify_owner === true, source: row.source
+        notifyOwner: row.notify_owner === true, source: row.source,
+        sessionId: row.session_id, retained: row.retained === true
       };
     }
 
@@ -373,7 +374,10 @@
       },
       async flags({ signal }) {
         return projected("/v1/flags", signal, page => ({
-          flags: Array.isArray(page.flags) ? page.flags.map(flag) : [], nextCursor: null
+          flags: Array.isArray(page.flags) ? page.flags.map(flag) : [], nextCursor: null,
+          subjects: Object.fromEntries(Object.entries(page.subjects || {}).map(([id, subject]) => [id, {
+            title: subject.title, repo: subject.repository_id, prUrl: safeUrl(subject.pr_url, { httpsOnly: true })
+          }]))
         }));
       }
     };
@@ -732,6 +736,9 @@
     const on = (node, type, run) => node.addEventListener(type, run, { signal: listening.signal });
     let subject, pending, trigger, finished, generation = 0;
 
+    // An ended writer no longer says who runs an item that was handed on.
+    const coordinator = row => (row.writer && row.writer.state !== "ended" ? row.writer : row.handoff ?? row.writer)?.captainId;
+
     async function open(button, chosen, done) {
       const current = ++generation;
       // An unknown outcome keeps its exact request, so reopening can only retry it.
@@ -746,12 +753,11 @@
         const [{ captains }, rows] = await Promise.all([
           source.captains({ signal: readSignal() }), source.handoffItems(readSignal())]);
         if (generation !== current || !modal.open) return;
-        const from = subject.captain?.id ?? subject.item.writer?.captainId;
+        const from = subject.captain?.id ?? coordinator(subject.item);
         const live = captains.filter(row => row.live && row.state === "active" && row.id !== from);
         destination.replaceChildren(...live.map(row => h("option", { value: row.id,
           text: [short(row.id), row.runtime || "unknown runtime", row.machineName].filter(Boolean).join(" · ") })));
-        const listed = subject.captain ? rows.filter(row =>
-          (row.writer && row.writer.state !== "ended" ? row.writer : row.handoff ?? row.writer)?.captainId === from)
+        const listed = subject.captain ? rows.filter(row => coordinator(row) === from)
           : rows.sort((a, b) => Number(b.itemId === subject.item.itemId) - Number(a.itemId === subject.item.itemId));
         items.replaceChildren(h("legend", { text: "Items" }), ...listed.map(row => {
           const box = h("input", { type: "checkbox", name: "item", value: row.itemId });

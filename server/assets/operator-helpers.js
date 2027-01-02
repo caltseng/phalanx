@@ -70,6 +70,11 @@
 
   function relativeAge(delta, style = "scheduled") {
     if (style === "compact") return duration(-delta) + " ago";
+    if (style === "short") {
+      const age = Math.max(0, -delta);
+      return age < MINUTE ? "<1m" : age < HOUR ? Math.floor(age / MINUTE) + "m"
+        : age < 2 * DAY ? Math.floor(age / HOUR) + "h" : Math.floor(age / DAY) + "d";
+    }
     const elapsed = style === "elapsed";
     const distance = elapsed ? -delta : Math.abs(delta);
     const [unit, divisor] = distance < MINUTE ? ["second", SECOND] : distance < HOUR ? ["minute", MINUTE]

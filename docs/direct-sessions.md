@@ -247,7 +247,8 @@ the new Captain. If it ends, hands over to its own successor or goes stale, norm
 was handed over can be ended or replaced only after `phx shift writer ... --state stopped`
 records its stop. The Captain that launched it can still report that state, even after its shift ends,
 because a Captain on another runtime may be unable to see or stop the session. If nobody can
-confirm the stop, keep the writer.
+confirm the stop, keep the writer. If the work returns to the Captain that launched the writer,
+that Captain replaces it as usual.
 
 **Proof.** `POST /v1/handoffs` accepts only the owner token or an owner Google session, and
 refuses requests that carry a Captain's identity. The new Captain reads `handoff` from `phx shift

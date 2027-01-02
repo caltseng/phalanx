@@ -4,7 +4,7 @@
   const { h, safeUrl } = window.PhalanxOperatorHelpers;
   const { label, short, firstLine, epoch, stamp, ago, closedTiming, sessionTarget, sessionNode,
     prNumber, outcomeKey, legacySupersedingItem, shortfall, tone, runtimeIcon, glyph, flagGlyph, captainEnvironment,
-    captainHelmet, machineMarker } = window.PhalanxOperatorFormat;
+    captainHelmet, machineMarker, localTime, flagKind, flagName, flagActor } = window.PhalanxOperatorFormat;
 
   // Flags keyed by execution so rows can carry them as chips.
   function flagIndex(flags) {
@@ -105,7 +105,7 @@
       (flag.kind === "deployed" ? "c-good" : flag.notifyOwner ? "c-attn" :
         flag.kind === "queue_backlogged" ? "c-info" : "c-warn"),
       title: flag.reason + " · " + flag.recovery }, flagGlyph(flag.notifyOwner, flag.kind === "queue_backlogged"), " ",
-      h("span", { text: label(flag.kind) })));
+      h("span", { text: flagName(flag) })));
   }
 
   function captainReference(id, captains) {
@@ -250,46 +250,137 @@
     return h("ul", { class: "rows " + columns }, rows);
   }
 
-  function flagGroups(flags, titles, now, expandedGroups, captains) {
-    const groups = new Map();
-    for (const flag of flags) {
-      if (!groups.has(flag.kind)) groups.set(flag.kind, []);
-      groups.get(flag.kind).push(flag);
+  const ACTORS = ["you", "captain", "writer", "nobody"];
+  const NEXT = { you: "You act next", captain: "A Captain acts next", writer: "A writer acts next",
+    nobody: "Nobody needs to act" };
+  const FLAG_ROWS = 20;
+  // Titles and session, runner and test names can embed IDs; the expanded row keeps the exact text.
+  const withoutIds = text => text.replace(/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|[0-9a-f]{12,}/gi, "…");
+
+  // What a flag without a work item is about: [singular, plural].
+  function flagTopic(flag) {
+    const kind = flagKind(flag);
+    const reason = flag.reason || "";
+    if (kind === "flaky_test_suspected") {
+      const [, repo, test] = /^(\S+): test (.+?) suspected flaky across /s.exec(reason) || [];
+      return [test ? withoutIds(test) + " · " + repo : "A test", "tests"];
     }
-    const ordered = [...groups.entries()].sort((a, b) =>
-      Number(b[1].some(flag => flag.notifyOwner)) - Number(a[1].some(flag => flag.notifyOwner)) ||
-      Number(a[0] === "queue_backlogged") - Number(b[0] === "queue_backlogged") || b[1].length - a[1].length);
-    return ordered.map(([kind, members]) => flagGroup(kind, members, titles, now, expandedGroups, captains));
+    if (kind === "checks_refresh_failed") {
+      const repo = /^(\S+): /.exec(reason)?.[1];
+      return ["Prepared checks" + (repo ? " · " + repo : ""), "environments"];
+    }
+    if (kind === "orphan_session") {
+      const name = /^Session \S+ \((.+)\) has no registered /s.exec(reason)?.[1];
+      return [name ? "Session " + withoutIds(name) : "A session", "sessions"];
+    }
+    if (kind === "reconciler_stale") {
+      const name = /^Reconciler (\S+) /.exec(reason)?.[1];
+      return ["Reconciler" + (name ? " " + withoutIds(name) : ""), "reconcilers"];
+    }
+    return flag.captainId && kind !== "no_live_captain" ? ["Captain " + short(flag.captainId), "Captains"] : ["Workspace", "notices"];
   }
 
-  function flagGroup(kind, members, titles, now, expandedGroups, captains, heading = {}) {
-    const notify = heading.notifyOwner ?? members.some(flag => flag.notifyOwner);
-    const informational = kind === "queue_backlogged" && !notify;
-    const oldest = heading.showAge === false ? null : Math.min(...members.map(flag => epoch(flag.firstSeen) ?? now));
-    const group = h("details", { class: "fgroup t-" + (notify ? "attn" : informational ? "info" : kind === "deployed" ? "ok" : "wait"), "data-kind": kind });
-    if (expandedGroups.has(kind)) group.open = true;
-    const reasons = [...new Set(members.map(flag => flag.reason))];
-    group.append(h("summary", { class: "line", "data-focus": "flag:" + kind },
-      flagGlyph(notify, informational),
-      h("span", { class: "name" }, h("strong", { text: heading.title ?? label(kind) }),
-        h("span", { class: "faint", text: " " + (heading.count ?? "×" + members.length) })),
-      h("span", { class: "reason", title: reasons.join("\n"),
-        text: heading.reason ?? (reasons.length === 1 ? reasons[0] : reasons.length + " distinct reasons") }),
-      h("span", { class: "age" }, oldest === null ? "" : ago(oldest, now, { title: "Oldest first seen " + stamp(oldest) }))));
-    group.append(h("ul", { class: "flist" }, members.map(flag => {
-      const subject = titles.get(flag.executionId) || titles.get(flag.itemId) ||
-        (flag.itemId ? "item " + short(flag.itemId) : flag.captainId ? "Captain " + short(flag.captainId) : "system");
-      return h("li", { class: "line" }, h("span", {}),
-        h("span", { class: "name", title: subject }, flag.captainId ? captainReference(flag.captainId, captains) :
-          flag.executionId || flag.itemId ? h("a", {
-            href: "/operator/" + (flag.executionId ? "executions/" + encodeURIComponent(flag.executionId) :
-              "items/" + encodeURIComponent(flag.itemId)), text: subject
-          }) : subject),
-        h("span", { class: "reason", title: flag.reason + "\nRecovery: " + flag.recovery,
-          text: flag.reason + " → " + flag.recovery }),
-        ago(flag.firstSeen, now, { class: "age" }));
-    })));
-    return group;
+  const workKey = flag => flag.executionId || flag.itemId;
+  const flagSubject = (flag, subjects) => subjects.get(flag.executionId) || subjects.get(flag.itemId) || {};
+
+  const flagPr = (flag, subjects) => workKey(flag) && safeUrl(flagSubject(flag, subjects).prUrl, { httpsOnly: true });
+
+  // One row per PR or work item. Flags without either share a row when they say the same thing.
+  function flagKey(flag, subjects) {
+    const prUrl = flagPr(flag, subjects);
+    return prUrl ? "pr:" + prUrl : workKey(flag) ? "work:" + (flag.itemId || flag.executionId)
+      : flagKind(flag) === flag.kind ? [flag.kind, flagName(flag), flagActor(flag)].join(":") : flag.kind;
+  }
+
+  function flagEntries(flags, subjects) {
+    const entries = new Map();
+    for (const flag of flags) {
+      const actor = flagActor(flag);
+      const prUrl = flagPr(flag, subjects);
+      const key = flagKey(flag, subjects);
+      if (!entries.has(key)) entries.set(key, { key, prUrl, actor, flags: [], firstSeen: null });
+      const entry = entries.get(key);
+      entry.flags.push(flag);
+      if (ACTORS.indexOf(actor) < ACTORS.indexOf(entry.actor)) entry.actor = actor;
+      const seen = epoch(flag.firstSeen);
+      if (seen != null && (entry.firstSeen == null || seen < entry.firstSeen)) entry.firstSeen = seen;
+    }
+    return [...entries.values()].sort((a, b) => ACTORS.indexOf(a.actor) - ACTORS.indexOf(b.actor) ||
+      (a.firstSeen ?? Infinity) - (b.firstSeen ?? Infinity));
+  }
+
+  function flagHeading(entry, subjects) {
+    const work = new Map(entry.flags.filter(workKey).map(flag => [workKey(flag), flag]));
+    if (!work.size) {
+      const [one, many] = flagTopic(entry.flags[0]);
+      const text = entry.flags.length === 1 ? one : entry.flags.length + " " + many;
+      return { text, nodes: [h("strong", { text })] };
+    }
+    const titles = [...work.values()].map(flag =>
+      withoutIds(flagSubject(flag, subjects).title || "Work item without a loaded title"));
+    const links = [...work.values()].map((flag, i) => h("a", {
+      href: "/operator/" + (flag.executionId ? "executions/" + encodeURIComponent(flag.executionId)
+        : "items/" + encodeURIComponent(flag.itemId)),
+      "data-focus": "flag-work:" + entry.key + ":" + workKey(flag), text: titles[i] }));
+    const repo = flagSubject(entry.flags.find(workKey), subjects).repo;
+    const reference = [repo, entry.prUrl && prNumber(entry.prUrl)].filter(Boolean).join(" ");
+    return { text: titles.join(" and "), nodes: [
+      h("span", { class: "flag-titles" }, links),
+      entry.prUrl ? h("a", { class: "flag-ref", href: entry.prUrl, "data-focus": "flag-pr:" + entry.key, text: reference })
+        : reference && h("span", { class: "flag-ref", text: reference })] };
+  }
+
+  function flagDetail(flag, prUrl, captains, focus) {
+    const copyable = (name, value) => h("button", { type: "button", class: "ghost", "data-copy": value,
+      "data-focus": focus + ":" + name, "aria-label": "Copy " + name.toLowerCase(), text: "Copy" });
+    const text = (name, value) => value && h("div", { class: "block" },
+      h("h4", {}, name + " ", copyable(name, value)), h("p", { class: "pre", text: value }));
+    const seen = epoch(flag.firstSeen);
+    const facts = [["Flag", flag.kind], ["First seen", seen == null ? flag.firstSeen : new Date(seen).toISOString(), stamp(seen)],
+      ["PR", prUrl], ["Item ID", flag.itemId], ["Execution ID", flag.executionId], ["Captain ID", flag.captainId],
+      ["Session ID", flag.sessionId]].filter(([, value]) => value);
+    return h("li", {}, h("h3", { text: flagName(flag) }),
+      text("Evidence", flag.reason), text("Recovery", flag.recovery),
+      h("dl", { class: "flag-facts" }, facts.map(([name, value, shown]) => h("div", {},
+        h("dt", { text: name }), h("dd", {}, h("code", { text: shown || value }), copyable(name, value))))),
+      flag.captainId && captainReference(flag.captainId, captains));
+  }
+
+  function flagRow(entry, subjects, now, expandedFlags, captains) {
+    const expanded = expandedFlags.has(entry.key);
+    const heading = flagHeading(entry, subjects);
+    const id = "flag-detail-" + entry.key.replace(/[^\w-]/g, "_");
+    const tones = { you: "attn", nobody: entry.flags.every(flag => flag.kind === "deployed") ? "ok" : "info" };
+    return h("li", { class: "flag-row t-" + (tones[entry.actor] || "wait") + (expanded ? " open" : ""), "data-flag": entry.key },
+      h("div", { class: "flag-line" },
+        flagGlyph(entry.actor === "you", entry.actor === "nobody" && tones.nobody === "info"),
+        h("div", { class: "flag-subject" }, heading.nodes),
+        h("div", { class: "flag-what" }, [...new Set(entry.flags.map(flagName))].map(text => h("span", { text: text + "." }))),
+        h("span", { class: "flag-next", text: NEXT[entry.actor] }),
+        ago(entry.firstSeen, now, { class: "flag-age", "data-age": "short", "aria-label": "First seen",
+          title: entry.firstSeen == null ? null : localTime(entry.firstSeen) }),
+        h("button", { type: "button", class: "ghost", "data-flag-toggle": entry.key, "data-focus": "flag:" + entry.key,
+          "aria-expanded": String(expanded), "aria-controls": expanded ? id : null,
+          "aria-label": "Details for " + heading.text, text: expanded ? "Hide" : "Details" })),
+      expanded && h("ul", { id, class: "flag-details" }, entry.flags.map((flag, i) =>
+        flagDetail(flag, entry.prUrl, captains, "flag-copy:" + entry.key + ":" + i))));
+  }
+
+  // Rows past the first page fold together so a deep backlog can't bury the rest of the board.
+  // The list key keeps expansion, ids and focus apart when the same work appears in two lists.
+  function flagRows(flags, subjects, now, expandedFlags, captains, listKey) {
+    const rows = flagEntries(flags, subjects).map(entry =>
+      flagRow({ ...entry, key: listKey + ":" + entry.key }, subjects, now, expandedFlags, captains));
+    const visible = h("ul", { class: "rows flags" }, rows.slice(0, FLAG_ROWS));
+    if (rows.length <= FLAG_ROWS) return [visible];
+    return [visible, h("div", { class: "rows flags" }, flagGroup(listKey, (rows.length - FLAG_ROWS) + " more", "",
+      expandedFlags, h("ul", { class: "rows flags" }, rows.slice(FLAG_ROWS))))];
+  }
+
+  function flagGroup(key, title, reason, expandedFlags, ...content) {
+    return h("details", { class: "fgroup", "data-kind": key, open: expandedFlags.has(key) },
+      h("summary", { class: "line", "data-focus": "flag:" + key },
+        h("span", { class: "name" }, h("strong", { text: title })), h("span", { class: "reason", text: reason })), ...content);
   }
 
   function captainRow(captain, titles, now, control) {
@@ -315,5 +406,5 @@
   }
 
   window.PhalanxOperatorRows = { flagIndex, flagsFor, reportLink, prCell, chips, captainReference,
-    itemCaptain, itemRow, closedRows, pager, section, list, flagGroup, flagGroups, captainRow };
+    itemCaptain, itemRow, closedRows, pager, section, list, flagGroup, flagKey, flagRows, captainRow };
 })();

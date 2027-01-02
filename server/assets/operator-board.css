@@ -388,20 +388,42 @@ body { margin: 0; }
 .chip .flag-mark { font-size: 1em; }
 .flag-mark { color: var(--flag); }
 .t-info .flag-mark, .c-info .flag-mark { color: var(--muted); }
-.c-good .flag-mark, .fgroup.t-ok .flag-mark { color: var(--ok); }
+.c-good .flag-mark, .t-ok .flag-mark { color: var(--ok); }
 .captain-ref { display: inline-flex; align-items: baseline; gap: .3em; }
 .captain-ended, .captain-ended .stat, .captain-ended .reason { color: var(--muted); }
 .captain-ended strong { font-weight: 400; }
 .ended-captains { margin-top: .35rem; }
 .ended-captains > summary { cursor: pointer; color: var(--muted); padding: .3rem .6rem; }
 
-/* Flag groups. */
-.fgroup > summary { list-style: none; cursor: pointer; grid-template-columns: 1rem minmax(12rem, 1.4fr) minmax(10rem, 4fr) 3.4rem; }
+/* Flag rows wrap instead of clipping: the sentence, next actor and age are always readable. */
+.flag-line {
+  display: grid; align-items: center; gap: .15rem .75rem; padding: .25rem .6rem; min-height: var(--row);
+  grid-template-columns: 1rem minmax(0, 5fr) minmax(0, 4fr) 9.5rem 2.5rem 4.5rem;
+}
+.flag-line > * { min-width: 0; overflow-wrap: anywhere; }
+.flag-subject { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 .6rem; }
+.flag-titles { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; }
+.flag-subject :is(strong, .flag-titles > a) { font-weight: 550; color: var(--ink); }
+.flag-ref { white-space: nowrap; }
+.flag-what > span { display: block; }
+.flag-next, .flag-age { color: var(--muted); }
+.flag-age { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.flag-row.t-attn > .flag-line { background: var(--attn-bg); box-shadow: inset 3px 0 var(--attn); }
+.flag-row.t-attn .flag-next { color: var(--attn); font-weight: 700; }
+.flag-row.t-info .flag-what { color: var(--muted); }
+.flag-details { margin: 0; padding: .5rem .6rem .6rem 2.35rem; list-style: none; background: var(--raised); display: grid; gap: .9rem; }
+.flag-details > li { min-width: 0; display: grid; gap: .4rem; justify-items: start; }
+.flag-details h3 { margin: 0; font-size: inherit; }
+.flag-details button { padding: 0 .4rem; font-size: 12px; }
+.flag-facts { margin: 0; display: grid; gap: .1rem; }
+.flag-facts > div { display: grid; grid-template-columns: 6.5rem minmax(0, 1fr); gap: .5rem; align-items: baseline; }
+.flag-facts dt { color: var(--faint); }
+.flag-facts dd { margin: 0; overflow-wrap: anywhere; }
+.fgroup > summary { list-style: none; cursor: pointer; grid-template-columns: max-content minmax(0, 1fr); }
 .fgroup > summary::-webkit-details-marker { display: none; }
 .fgroup > summary .name strong::before { content: "▸ "; color: var(--faint); }
 .fgroup[open] > summary .name strong::before { content: "▾ "; }
-.flist { margin: 0; padding: 0 0 .25rem; list-style: none; background: var(--raised); }
-.flist .line { grid-template-columns: 1rem minmax(12rem, 1.4fr) minmax(10rem, 4fr) 3.4rem; min-height: 1.6rem; color: var(--muted); }
+.fgroup > .rows.flags { margin: 0; border-width: 1px 0 0; border-radius: 0; }
 
 .captains .line { grid-template-columns: 1rem minmax(17rem, 1.5fr) 11rem 4.5rem max-content minmax(0, 4fr); }
 .captains .captain-name { display: flex; padding-block: .2rem; }
@@ -478,9 +500,17 @@ body { margin: 0; }
   }
   .phalanx-board .name > button.title { min-height: 44px; flex: 1; }
   .phalanx-board .fgroup > summary { min-height: 44px; }
-  .line, .closed .line, .captains .line, .fgroup > summary, .flist .line {
+  .line, .closed .line, .captains .line, .fgroup > summary {
     display: flex; flex-wrap: wrap; column-gap: .55rem; padding: .3rem .6rem; min-height: 0;
   }
+  .flag-line { grid-template-columns: 1rem minmax(0, 1fr) auto auto; gap: 0 .75rem; padding-block: .1rem; }
+  .flag-line > :is(.flag-subject, .flag-what) { grid-column: 2 / -1; }
+  .flag-line > .glyph { align-self: start; padding-top: .9rem; }
+  .flag-subject > :is(strong, span.flag-ref) { padding-block: .7rem; }
+  .flag-line > .flag-next { grid-column: 2; }
+  .phalanx-board .flag-subject a { justify-content: flex-start; text-align: start; }
+  .flag-details { padding-inline: .6rem; }
+  .flag-facts > div { grid-template-columns: minmax(0, 1fr); gap: 0; }
   .line > .glyph { width: 1rem; flex: none; }
   .line > .name { flex: 1 1 calc(100% - 6rem); }
   .line > .age { order: 1; flex: none; }
