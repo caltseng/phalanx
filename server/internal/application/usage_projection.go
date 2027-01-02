@@ -23,6 +23,7 @@ type usageSession struct {
 	Status           string                  `json:"status"`
 	Reason           string                  `json:"reason"`
 	Snapshot         *contract.UsageSnapshot `json:"snapshot"`
+	Estimate         *usageEstimate          `json:"estimate,omitempty"`
 	PriorCredits     *priorUsageCredits      `json:"prior_credits,omitempty"`
 	Reconciliation   *usageReconciliation    `json:"reconciliation,omitempty"`
 	AcquisitionError *contract.UsageSnapshot `json:"acquisition_error"`
@@ -48,6 +49,9 @@ func projectedUsage(row storage.UsageProjectionRow) (usageSession, error) {
 		snapshot = &stored.UsageSnapshot
 		result.Snapshot, result.PriorCredits = snapshot, stored.PriorCredits
 		result.Reconciliation = stored.Reconciliation
+		if result.Estimate, err = estimateUsage(*snapshot); err != nil {
+			return result, err
+		}
 		result.Included = snapshot.Scope == "item_exclusive" && row.Bindings == 1
 		result.Status, result.Reason = snapshot.Status, snapshot.Reason
 	} else if failure != nil {
@@ -145,6 +149,13 @@ func usageSubtotal(sessions []usageSession) (map[string]any, error) {
 	}
 	result := map[string]any{"tokens": tokens, "field_sessions": covered, "covered_sessions": included,
 		"bound_sessions": len(sessions), "status": status}
+	estimate, err := sumUsageEstimates(sessions)
+	if err != nil {
+		return nil, err
+	}
+	if estimate != nil {
+		result["estimate"] = estimate
+	}
 	if len(incomplete) != 0 {
 		result["incomplete_token_sessions"] = incomplete
 	}
@@ -191,6 +202,6 @@ func usageProjection(tx storage.Tx, itemID, executionID string) (map[string]any,
 		"capabilities": map[string]string{
 			"copilot-app": "Session tokens and available provider credits from the authorized local usage aggregate",
 			"codex":       "Exact-thread token counts and provider credit estimates when the local app-server exposes them",
-			"claude-code": "Main-session token counts from the local session transcript; no provider credits",
+			"claude-code": "Main-session and subagent token counts from local transcripts; no provider credits",
 		}}, nil
 }

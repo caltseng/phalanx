@@ -9,6 +9,7 @@ operator-configured launcher, and returns the arguments of the app's session too
 """
 
 from datetime import datetime
+import itertools
 import json
 import os
 from pathlib import Path
@@ -134,25 +135,109 @@ def read_session(path, cwd=None):
     }
 
 
-def usage(session, window_start, cutoff):
-    """Sum assistant usage inside the window, counting each provider message once."""
-    messages = {}
-    for record in session["records"]:
-        message = record.get("message")
-        stamp = _time(record.get("timestamp"))
-        if (record.get("type") != "assistant" or not isinstance(message, dict) or stamp is None
-                or not window_start <= stamp <= cutoff or not isinstance(message.get("usage"), dict)):
+def read_subagents(session, window_start, cutoff):
+    """Return each readable subagent transcript's records, and how many transcripts are missing or unreadable."""
+    folder = Path(session["path"]).with_suffix("") / "subagents"
+    expected = {path.name.removesuffix(".meta.json") for path in folder.rglob("agent-*.meta.json")}
+    found = {}
+    for path in sorted(folder.rglob("agent-*.jsonl")):
+        expected.add(path.stem)
+        try:
+            records = [record for record in _records(path) or ()
+                       if record.get("sessionId") in (None, session["session_id"])]
+        except OSError:
             continue
-        # Streaming writes one line per content block with the same message ID.
-        key = message.get("id") or record.get("requestId") or record.get("uuid")
-        messages[key] = message["usage"]
-    tokens = {}
-    for field, key in USAGE_COUNTERS.items():
-        values = [entry.get(key) for entry in messages.values()]
-        if values and all(isinstance(value, int) and not isinstance(value, bool) and value >= 0
-                          for value in values):
-            tokens[field] = sum(values)
-    return tokens, len(messages)
+        if records:
+            found[path.stem] = records
+    for record in itertools.chain(session["records"], *found.values()):
+        # The launching session records the subagent's ID with its tool result.
+        result, stamp = record.get("toolUseResult"), _time(record.get("timestamp"))
+        if (isinstance(result, dict) and isinstance(result.get("agentId"), str)
+                and stamp is not None and window_start <= stamp <= cutoff):
+            expected.add(f"agent-{result['agentId']}")
+    return list(found.values()), len(expected - found.keys())
+
+
+def _pricing(entry):
+    """Name the published price class of one request; the server's price table holds the amounts."""
+    if (entry.get("speed") not in (None, "standard") or entry.get("service_tier") not in (None, "standard")
+            or entry.get("inference_geo") not in (None, "", "global", "not_available")):
+        return "other"
+    prompt_tokens = [_count(entry.get(USAGE_COUNTERS[field])) or 0 for field in ("input", "cache_read", "cache_write")]
+    return "over_100k" if sum(prompt_tokens) > 100_000 else "standard"
+
+
+def _count(value):
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+
+
+def _reasoning(entry):
+    details = entry.get("output_tokens_details")
+    return _count(details.get("thinking_tokens")) if isinstance(details, dict) else None
+
+
+def _hour_cache_write(entry):
+    """Return the cache write with a one-hour lifetime, or None when the lifetime split is not recorded."""
+    written, split = _count(entry.get(USAGE_COUNTERS["cache_write"])), entry.get("cache_creation")
+    if written == 0:
+        return 0
+    if written is None or not isinstance(split, dict):
+        return None
+    hour, minutes = (_count(split.get(f"ephemeral_{lifetime}_input_tokens", 0)) for lifetime in ("1h", "5m"))
+    return hour if None not in (hour, minutes) and hour + minutes == written else None
+
+
+def _sum(values):
+    """Sum counters only when every message recorded one."""
+    values = list(values)
+    return sum(values) if values and None not in values else None
+
+
+def _tokens(entries):
+    tokens = {field: _sum(_count(entry.get(key)) for entry in entries) for field, key in USAGE_COUNTERS.items()}
+    # Reasoning is already part of output, so the total never adds it.
+    tokens["total"] = _sum(tokens.values())
+    tokens["reasoning"] = _sum(map(_reasoning, entries))
+    return {field: value for field, value in tokens.items() if value is not None}
+
+
+def usage(session, window_start, cutoff):
+    """Sum main-session and subagent usage inside the window, counting each provider message once.
+
+    Returns only numbers and model names: `tokens`, `messages`, `model_usage` and `subagents`.
+    """
+    transcripts, missing = read_subagents(session, window_start, cutoff)
+    messages, included = {}, 0
+    for agent, records in [("main", session["records"]), *(("subagent", records) for records in transcripts)]:
+        found = {}
+        for record in records:
+            message = record.get("message")
+            stamp = _time(record.get("timestamp"))
+            if (record.get("type") != "assistant" or not isinstance(message, dict) or stamp is None
+                    or not window_start <= stamp <= cutoff or not isinstance(message.get("usage"), dict)
+                    or message.get("model") == "<synthetic>"):  # A local notice, not a provider message.
+                continue
+            # Streaming writes one line per content block with the same message ID.
+            key = message.get("id") or record.get("requestId") or record.get("uuid")
+            model = message.get("model")
+            found[key] = ("subagent" if record.get("isSidechain") else agent,
+                          model if isinstance(model, str) and model.strip() else None, message["usage"])
+        included += agent == "subagent" and bool(found)
+        # A subagent transcript can repeat messages it inherited from its parent.
+        messages = {**found, **messages}
+    groups = {}
+    for agent, model, entry in messages.values():
+        groups.setdefault((agent, model or "", _pricing(entry)), []).append(entry)
+    model_usage = []
+    for (agent, model, pricing), entries in sorted(groups.items()):
+        row = {"agent": agent, "model": model or None, "pricing": pricing, "messages": len(entries),
+               "tokens": _tokens(entries)}
+        hour = _sum(map(_hour_cache_write, entries))
+        if hour is not None:
+            row["cache_write_1h"] = hour
+        model_usage.append(row)
+    return {"tokens": _tokens([entry for _, _, entry in messages.values()]), "messages": len(messages),
+            "model_usage": model_usage, "subagents": {"included": included, "missing": missing}}
 
 
 def prompt(nonce):

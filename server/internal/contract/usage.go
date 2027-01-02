@@ -57,6 +57,21 @@ type CounterCoverage struct {
 	Subtotal *json.Number `json:"subtotal,omitempty"`
 }
 
+// ModelUsage is one agent's usage of one model at one price class. Its counters are already in the snapshot's tokens.
+type ModelUsage struct {
+	Agent        string       `json:"agent"`
+	Model        *string      `json:"model"`
+	Pricing      string       `json:"pricing"`
+	Messages     json.Number  `json:"messages"`
+	Tokens       Tokens       `json:"tokens"`
+	CacheWrite1h *json.Number `json:"cache_write_1h,omitempty"`
+}
+
+type SubagentCoverage struct {
+	Included json.Number `json:"included"`
+	Missing  json.Number `json:"missing"`
+}
+
 type UsageSnapshot struct {
 	Runtime       string                     `json:"runtime"`
 	Provider      string                     `json:"provider"`
@@ -76,6 +91,8 @@ type UsageSnapshot struct {
 	Reason        string                     `json:"reason"`
 	Tokens        Tokens                     `json:"tokens"`
 	TokenCoverage map[string]CounterCoverage `json:"token_coverage,omitempty"`
+	ModelUsage    []ModelUsage               `json:"model_usage,omitempty"`
+	Subagents     *SubagentCoverage          `json:"subagents,omitempty"`
 	Credits       *Quantity                  `json:"credits"`
 	Money         *Quantity                  `json:"money"`
 }
@@ -133,6 +150,65 @@ func (v *validator) tokenCoverage(value any, at []any, tokens Tokens) map[string
 		}
 		result[name] = coverage
 	}
+	return result
+}
+
+func (v *validator) modelUsage(value any, at []any) ModelUsage {
+	result := ModelUsage{}
+	body, ok := object(value)
+	if !ok {
+		v.issues = append(v.issues, modelIssue(at)...)
+		return result
+	}
+	start := len(v.issues)
+	if value, exists := v.required(body, "agent", at); exists {
+		result.Agent = v.choice(value, location(at, "agent"), []string{"main", "subagent"})
+	}
+	if value, exists := body["model"]; exists && value != nil {
+		text := v.text(value, location(at, "model"), true, 1, 200, nil)
+		result.Model = &text
+	}
+	if value, exists := v.required(body, "pricing", at); exists {
+		result.Pricing = v.choice(value, location(at, "pricing"), []string{"standard", "over_100k", "other"})
+	}
+	if value, exists := v.required(body, "messages", at); exists {
+		result.Messages = v.safeInteger(value, location(at, "messages"), 1)
+	}
+	if value, exists := v.required(body, "tokens", at); exists {
+		result.Tokens = v.tokens(value, location(at, "tokens"))
+	}
+	if value, exists := body["cache_write_1h"]; exists && value != nil {
+		count := v.usageCounter(value, location(at, "cache_write_1h"))
+		result.CacheWrite1h = &count
+	}
+	v.extras(ObjectKeys(value), []string{"agent", "model", "pricing", "messages", "tokens", "cache_write_1h"}, at)
+	if len(v.issues) == start && result.CacheWrite1h != nil {
+		hour, _ := result.CacheWrite1h.Int64()
+		written := int64(-1)
+		if result.Tokens.CacheWrite != nil {
+			written, _ = result.Tokens.CacheWrite.Int64()
+		}
+		if hour > written {
+			v.valueError(at, "One-hour cache writes must be part of the recorded cache writes")
+		}
+	}
+	return result
+}
+
+func (v *validator) subagentCoverage(value any, at []any) *SubagentCoverage {
+	body, ok := object(value)
+	if !ok {
+		v.issues = append(v.issues, modelIssue(at)...)
+		return nil
+	}
+	result := &SubagentCoverage{}
+	if value, exists := v.required(body, "included", at); exists {
+		result.Included = v.usageCounter(value, location(at, "included"))
+	}
+	if value, exists := v.required(body, "missing", at); exists {
+		result.Missing = v.usageCounter(value, location(at, "missing"))
+	}
+	v.extras(ObjectKeys(value), []string{"included", "missing"}, at)
 	return result
 }
 
@@ -225,6 +301,14 @@ func (v *validator) usageSnapshot(value any, at []any, keys []string, now time.T
 	if value, exists := body["token_coverage"]; exists {
 		result.TokenCoverage = v.tokenCoverage(value, location(at, "token_coverage"), result.Tokens)
 	}
+	if value, exists := body["model_usage"]; exists {
+		v.list(value, location(at, "model_usage"), 100, func(entry any, path []any) {
+			result.ModelUsage = append(result.ModelUsage, v.modelUsage(entry, path))
+		})
+	}
+	if value, exists := body["subagents"]; exists && value != nil {
+		result.Subagents = v.subagentCoverage(value, location(at, "subagents"))
+	}
 	if value, exists := body["credits"]; exists && value != nil {
 		result.Credits = v.quantity(value, location(at, "credits"))
 	}
@@ -233,7 +317,7 @@ func (v *validator) usageSnapshot(value any, at []any, keys []string, now time.T
 	}
 	v.extras(keys, []string{"runtime", "provider", "account", "origin", "session_id", "source", "source_version",
 		"epoch", "model", "sequence", "window_start", "cutoff", "observed_at", "scope", "status", "reason",
-		"tokens", "token_coverage", "credits", "money"}, at)
+		"tokens", "token_coverage", "model_usage", "subagents", "credits", "money"}, at)
 	if len(v.issues) == start {
 		known := result.Credits != nil || result.Money != nil
 		for _, number := range result.Tokens.Fields() {
@@ -245,7 +329,7 @@ func (v *validator) usageSnapshot(value any, at []any, keys []string, now time.T
 			message = "Usage window must precede observation"
 		case result.ObservedAt.After(now.Add(UsageClockSkew)):
 			message = "Usage observation cannot be in the future"
-		case result.Status == "unavailable" && (known || len(result.TokenCoverage) != 0):
+		case result.Status == "unavailable" && (known || len(result.TokenCoverage) != 0 || len(result.ModelUsage) != 0):
 			message = "Unavailable acquisition must not invent or erase numeric counters"
 		case result.Status != "unavailable" && !known:
 			message = "Numeric usage status requires a supplied measurement; otherwise use unavailable"

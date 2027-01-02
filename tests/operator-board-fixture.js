@@ -178,6 +178,86 @@
         money: null }
     }]
   };
+  function checkClaudeUsage() {
+    const tokens = { input: 1234, output: 37624, cache_read: 4065808, cache_write: 312345, reasoning: 9876, total: 4417011 };
+    const subagent = { input: 34, output: 12269, cache_read: 65808, cache_write: 12345, reasoning: null, total: 90456 };
+    const main = { input: 1200, output: 25355, cache_read: 4000000, cache_write: 300000, reasoning: 9876, total: 4326555 };
+    const priced = { currency: "USD", price_date: "2027-01-01", price_source: "https://platform.claude.com/docs/en/about-claude/pricing" };
+    const snapshot = { provider: "anthropic", model: null, source: "claude_code_session_jsonl", source_version: "claude-code 2.1.356",
+      origin: "local-transcript", window_start: hourAgo, cutoff: now, observed_at: now, scope: "item_exclusive", tokens,
+      subagents: { included: 1, missing: 1 }, credits: null, money: null, model_usage: [
+        { agent: "main", model: "claude-opus-5-6", pricing: "standard", messages: 40, tokens: main, cache_write_1h: 300000 },
+        { agent: "subagent", model: "claude-haiku-5-5", pricing: "over_100k", messages: 1, tokens: subagent, cache_write_1h: 0 }] };
+    const show = (estimate, changes = {}, counts = tokens) => {
+      const fields = Object.fromEntries(Object.entries(counts).map(([key, value]) => [key, value == null ? 0 : 1]));
+      const subtotal = { tokens: counts, field_sessions: fields, covered_sessions: 1, bound_sessions: 1, status: "partial", estimate };
+      const node = window.PhalanxOperatorDetail.renderDetail(running, [], Date.now(), { captains: [], detail: { cursors: [null], data: {
+        ...detailData(running), usage: { execution: subtotal, item: subtotal, overhead: "", capabilities: {}, sessions: [{
+          execution_id: running.id, runtime: "claude-code", session_id: nativeId, status: "partial", included: true,
+          reason: "Transcript usage", estimate, snapshot: { ...snapshot, tokens: counts, ...changes } }] } } } });
+      node.id = "claude-usage";
+      root.append(node);
+      return node;
+    };
+    const visible = node => {
+      const copy = node.cloneNode(true);
+      for (const hidden of copy.querySelectorAll(".sr-only")) hidden.remove();
+      return copy.textContent;
+    };
+    const compact = value => new Intl.NumberFormat(undefined, { notation: "compact", maximumSignificantDigits: 3 }).format(value);
+
+    let node = show({ ...priced, amount: "3.456789" });
+    const block = node.querySelector(".observed-usage");
+    const details = block.querySelector("details");
+    const lead = block.querySelector(".usage-lead");
+    const at = " at " + innerWidth + "px";
+    assert(visible(lead) === `$3.46 estimated cost · ${compact(4417011)} tokens · claude-opus-5-6, claude-haiku-5-5 · 1h observed`,
+      "Claude usage leads with cost, total, models and duration: " + visible(lead));
+    assert(lead === block.querySelector("h5").nextElementSibling && !details.open,
+      "The usage line comes first and session details stay collapsed" + at);
+    details.remove();
+    const rows = Object.fromEntries([...block.querySelectorAll("dl > div")].map(row =>
+      [row.querySelector("dt").textContent, visible(row.querySelector("dd"))]));
+    for (const [name, text] of [["New input tokens", compact(1234)], ["Cache write tokens", compact(312345)],
+      ["Output tokens", compact(37624) + " including " + compact(9876) + " reasoning"],
+      ["Cache read tokens", compact(4065808) + " reused, not new"],
+      ["Main session", compact(4326555) + " of total"], ["Subagents", compact(90456) + " of total"]]) {
+      assert(rows[name] === text, name + " is readable: " + rows[name]);
+    }
+    assert(block.textContent.includes("Estimated at published API token prices as of 2027-01-01. Not a bill.") &&
+      block.querySelector('a[href^="https://platform.claude.com/"]') &&
+      block.textContent.includes("Partial coverage: 1 subagent transcript is missing or unreadable") &&
+      !block.textContent.includes("Not reported"), "The estimate names its basis and partial coverage" + at);
+    for (const exact of block.querySelectorAll(".exact")) {
+      exact.focus({ focusVisible: true });
+      const tip = getComputedStyle(exact, "::after");
+      const box = exact.getBoundingClientRect();
+      assert(document.activeElement === exact && tip.content.includes(exact.dataset.tooltip) &&
+        exact.querySelector(".sr-only").textContent.includes(exact.dataset.tooltip),
+      "Keyboard focus shows the exact value: " + tip.content);
+      assert(box.left >= 0 && box.left + parseFloat(tip.width) <= innerWidth && box.right <= innerWidth,
+        "The exact value stays on screen" + at + ": " + exact.textContent);
+    }
+    assert(block.textContent.includes((4417011).toLocaleString()) && block.scrollWidth <= block.clientWidth + 1 &&
+      document.documentElement.scrollWidth <= innerWidth + 1, "Usage summary fits" + at);
+    node.remove();
+
+    node = show({ ...priced, reason: "No published price is recorded for <b>new</b>" });
+    assert(node.textContent.includes("No cost estimate: No published price is recorded for <b>new</b>.") &&
+      !node.textContent.includes("estimated cost"), "An unpriced model says why there is no estimate");
+    node.remove();
+
+    // A record from before model usage was collected.
+    node = show({ ...priced, reason: "This record has no usage by model" },
+      { model_usage: undefined, subagents: undefined }, { ...tokens, reasoning: null, total: null });
+    const old = node.querySelector(".observed-usage");
+    assert(visible(old.querySelector(".usage-lead")) === "1h observed" &&
+      old.textContent.includes("Not reported: reasoning tokens, total tokens, model") &&
+      old.textContent.includes((37624).toLocaleString()) && !old.textContent.includes("Main session"),
+    "Older Claude usage still displays: " + visible(old));
+    node.remove();
+  }
+
   const detailData = (item, cursor) => ({
     item: item.id === "wait" ? { ...item, acceptanceCriteria: ["Confirm the deployment region."] } : item,
     attempt: "att2",
@@ -977,6 +1057,7 @@
         summary.querySelector(".counts").textContent.includes("200 running"),
       "Live/source context and global summary metrics remain visible: " +
         JSON.stringify({ health: health.textContent, counts: summary.querySelector(".counts").textContent }));
+      checkClaudeUsage();
       checkClosedTiming();
       checkCompactRows();
       await checkOpenCaptains();
@@ -1654,11 +1735,14 @@
     const usageBlock = detail().querySelector(".observed-usage");
     const usageText = usageBlock.textContent;
     for (const text of ["Observed usage", "Execution subtotal", "64.46 GitHub AI credits · provisional",
-      (4251793).toLocaleString(), "Total tokensNot reported", "1/1 sessions covered",
+      (4251793).toLocaleString(), "Not reported: cache write tokens, reasoning tokens, total tokens", "1/1 sessions covered",
       "Fixture model", "Observed duration", "1.25 provider credit", "Current execution",
       "Captain/shared reviewer usage unallocated", "App-bound usage", "Final native turn not observed"]) {
       assert(usageText.includes(text), "Observed usage detail renders " + text);
     }
+    assert(!usageText.includes("stimated cost") && !usageText.includes("cost estimate") && !usageText.includes("New input"),
+      "Copilot usage keeps credits and its input meaning without a cost estimate");
+    checkClaudeUsage();
     const sessionUsage = usageBlock.querySelector("details");
     assert(!sessionUsage.open && !usageText.includes("Item subtotal") && !usageText.includes("Codex capability"),
       "Usage hides duplicate subtotal and unrelated capability, and collapses session details by default");

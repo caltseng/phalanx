@@ -521,6 +521,55 @@ class UsageTest(SharedServerFixture, unittest.TestCase):
         self.assertEqual(usage["item"]["credits_status"], "provisional")
         self.assertIsNone(usage["item"]["tokens"]["total"])
 
+    def test_claude_code_estimate_prices_models_and_explains_gaps(self):
+        item, execution, writer, token = self.register("claude-session", runtime="claude-code")
+        now = datetime.now(UTC)
+        tokens = {"input": 1_000_000, "output": 100_000, "cache_read": 10_000_000, "cache_write": 2_000_000,
+                  "reasoning": 50_000, "total": 13_100_000}
+        row = {"agent": "main", "model": "claude-opus-5-6", "pricing": "standard", "messages": 3,
+               "tokens": tokens, "cache_write_1h": 1_000_000}
+        haiku = dict(row, agent="subagent", model="claude-haiku-5-5-20261001")
+        sequence = 0
+
+        def estimate(rows, code=200, **fields):
+            nonlocal sequence
+            sequence += 1
+            stamp = (now + timedelta(milliseconds=sequence)).isoformat()
+            body = self.snapshot(runtime="claude-code", session_id="claude-session", sequence=sequence,
+                                 window_start=now.isoformat(), cutoff=stamp, observed_at=stamp, tokens=tokens,
+                                 **({} if rows is None else {"model_usage": rows}), **fields)
+            self.ok("/v1/writer/usage", token, body, code=code)
+            if code == 200:
+                usage = self.detail(execution)["usage"]
+                self.assertEqual(usage["execution"]["estimate"], usage["sessions"][0]["estimate"])
+                self.assertNotIn("credits", usage["execution"])
+                return usage["execution"]["estimate"]
+
+        # An existing record without the new fields still displays.
+        self.assertIn("no usage by model", estimate(None)["reason"])
+        # 4 input + 2 output + 2 cache read + 5 and 8 for the two cache lifetimes.
+        opus = estimate([row], subagents={"included": 0, "missing": 0})
+        self.assertEqual((opus["amount"], opus["currency"]), ("21", "USD"))
+        self.assertRegex(opus["price_date"], r"^\d{4}-\d\d-\d\d$")
+        self.assertTrue(opus["price_source"].startswith("https://platform.claude.com/"))
+        self.assertEqual(estimate([row, haiku])["amount"], "21.575")
+        self.assertEqual(estimate([row, dict(haiku, pricing="over_100k")])["amount"], "23.875")
+        self.assertEqual(estimate([dict(row, pricing="over_100k")])["amount"], "21")
+        for change, reason in (({"model": "claude-unknown-9"}, "claude-unknown-9"), ({"model": None}, "name a model"),
+                               ({"pricing": "other"}, "non-standard"), ({"cache_write_1h": None}, "lifetime"),
+                               ({"tokens": dict(tokens, input=None)}, "token count")):
+            with self.subTest(change=change):
+                result = estimate([row, dict(row, **change)])
+                self.assertNotIn("amount", result)
+                self.assertIn(reason, result["reason"])
+        estimate([dict(row, prompt="private")], code=422)
+        estimate([dict(row, cache_write_1h=2_000_001)], code=422)
+        estimate([row], code=422, subagents={"included": 1})
+
+        # Other runtimes never gain an estimate.
+        self.ok("/v1/writer/usage", self.token, self.snapshot())
+        self.assertNotIn("estimate", self.detail()["usage"]["execution"])
+
     def test_replacement_retains_prior_usage_once_and_revokes_old_transport(self):
         snapshot = self.snapshot(tokens={"input": 9007199254740991})
         self.ok("/v1/writer/usage", self.token, snapshot)
