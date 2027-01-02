@@ -17,6 +17,8 @@ Set the shift config's `runtime` to `claude-code`. `session_workspace` is not ne
   trust decision. Name either client by its bare name on `PATH` or an absolute path; see
   [host tools](host-tools.md). On Windows, name a `.cmd` client by its bare name on `PATH`; `start` cannot run
   one from a full path that contains spaces.
+  Phalanx adds `--no-chrome`, because writers don't need the owner's browser. To give writers
+  browser tools, add `--chrome` here; see [Startup questions](#startup-questions).
 - Optional `claude_code_terminal` is an argv prefix that opens a new visible terminal and runs
   the rest of its arguments in the current directory, such as `["cmd", "/c", "start", ""]` on
   Windows. The empty argument is the window title that `start` expects; keep it. Without this
@@ -297,11 +299,33 @@ session waiting at a prompt counts as open and needs the owner.
    If the launcher or client executable cannot be found or started, the command fails without
    staging a start; fix the named setting and rerun.
 4. Rerun the command until it reports `confirmed`. A `pending` result means a start was already
-   staged: verify that terminal before using `--restart`, and never start a second one.
+   staged: verify that terminal before using `--restart`, and never start a second one. If it stays
+   pending for two minutes, `reason` says why; see [Startup questions](#startup-questions).
 5. Report inventory from `shift claude-sessions` on every wake. Entries with an `error` were
    launched elsewhere; inspect them, never adopt them. Treat a missing transcript as
    absence only for the configured Claude Code directory (`CLAUDE_CONFIG_DIR` or `~/.claude`)
    on this host.
+
+### Startup questions
+
+Claude Code can ask the owner something before it reads the kickoff, such as folder trust or whether
+to use a detected Chrome extension. Phalanx never answers such a question or changes Claude Code's settings.
+
+- **Chrome.** [`--no-chrome`](https://code.claude.com/docs/en/chrome) keeps browser tools off for that
+  one session, and version 2.1.356 then skips its Chrome question. It is added to terminal and
+  [background](#background-writers) writers. Captains start without it, and the desktop app decides
+  for its own sessions.
+- **Any other question.** If a terminal writer has recorded nothing two minutes after its start was requested,
+  rerunning `shift claude-writer` looks for its process on this host:
+
+| Process | Result |
+| --- | --- |
+| Running | `reason` says it is probably waiting at a startup question, and `window` names the window. The owner is told once, in **Needs you** and through `notify_command`, which window to answer |
+| Not running | `reason` says it closed or never opened. Check any window left open for an error, then use `--restart` |
+| Can't be checked | `reason` says so, and nothing else changes |
+
+The Captain reruns the command on each wake and leaves the window open. The notice goes away once the
+writer is confirmed, restarted or ended, or a rerun finds its window closed.
 
 ## Background writers
 

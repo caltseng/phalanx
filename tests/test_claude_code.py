@@ -7,14 +7,16 @@ import os
 from pathlib import Path
 import re
 import shutil
+import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import time
 import unittest
 from unittest import mock
 
-from phalanx import claude_code, shift, shift_cli, tool_path, usage_collection
+from phalanx import claude_close, claude_code, shift, shift_cli, tool_path, usage_collection
 from phalanx.charter import ShiftError, load_config
+from phalanx.flag_actions import required_flag_actions
 from phalanx.session_links import session_reference
 
 from shift_fixtures import ShiftFixture
@@ -185,7 +187,8 @@ class ClaudeCodeAdapterTest(unittest.TestCase):
                                          home=self.home)
         session_id = claude_code.session_id_for("nonce-1")
         self.assertIsNone(plan["session"])
-        self.assertEqual(plan["argv"], ["claude", "--permission-mode", "acceptEdits", "--session-id", session_id,
+        self.assertEqual(plan["argv"], ["claude", "--permission-mode", "acceptEdits", "--no-chrome",
+                                        "--session-id", session_id,
                                         claude_code.prompt("nonce-1")])
         path = claude_code.transcript_path(worktree.resolve(), session_id, self.home)
         write_transcript(path, session_id, worktree.resolve(), kickoff_records("other", datetime.now(UTC)))
@@ -207,6 +210,41 @@ class ClaudeCodeAdapterTest(unittest.TestCase):
         self.assertEqual((listed["id"], listed["writer_nonce"], listed["compaction_count"]), (session_id, "nonce-1", 2))
         for prompt_text in (claude_code.prompt("x"),):
             self.assertNotRegex(prompt_text, r"[\"'\n\\]")
+
+    def test_writers_decline_browser_tools_unless_the_owner_chose(self):
+        launch = {"worktree": str(self.home), "kickoff": "Writer nonce: nonce-1",
+                  "session_identity": {"writer_nonce": "nonce-1"}}
+        for mode in ("terminal", "app-or-terminal", "background"):
+            for command, expected in ((None, ["claude", "--no-chrome"]), (["claude", "--chrome"], ["claude", "--chrome"]),
+                                      (["claude", "--no-chrome"], ["claude", "--no-chrome"])):
+                with self.subTest(mode=mode, command=command):
+                    argv = claude_code.writer_launch(launch, command=command, mode=mode, home=self.home)["argv"]
+                    self.assertEqual(argv[:2], expected)
+                    self.assertEqual(sum("chrome" in part for part in argv), 1)
+
+    def test_client_process_is_the_client_and_not_its_launcher(self):
+        session = claude_code.session_id_for("nonce-1")
+        command = f"claude --no-chrome --session-id {session} prompt"
+        for rows, expected in (
+                ({5: (1, "claude --session-id other")}, None),
+                ({5: (1, command)}, 5),
+                ({5: (1, f"xterm -e {command}"), 9: (5, command)}, 9),
+                # These windows can stay open after the client has exited.
+                ({5: (1, f'"C:\\Windows\\system32\\cmd.exe" /K {command}')}, None),
+                ({5: (1, f"cmd /c start {command}")}, None),
+                ({5: (1, f'"C:\\Program Files\\WindowsApps\\T\\WindowsTerminal.exe" {command}')}, None),
+                ({5: (1, f'"C:\\Tools\\claude.exe" --session-id {session} C:\\cmd x')}, 5)):
+            with self.subTest(rows=rows), mock.patch.object(claude_close, "processes", return_value=rows):
+                self.assertEqual(claude_close.client_process(session), expected)
+
+    def test_client_process_finds_a_real_process_on_this_host(self):
+        session = claude_code.session_id_for("real")
+        self.assertIsNone(claude_close.client_process(session))
+        client = subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read()", "--session-id", session], stdin=subprocess.PIPE)
+        try:
+            self.assertIsNotNone(claude_close.client_process(session))
+        finally:
+            client.communicate()
 
     def test_terminal_launch_is_operator_configured(self):
         self.assertFalse(claude_code.start(["claude"], self.home, None))
@@ -585,6 +623,52 @@ class ClaudeCodeCaptainTest(ShiftFixture, unittest.TestCase):
         with self.assertRaisesRegex(ShiftError, "runs in a terminal"):
             run(app_session=APP_LOCAL)
 
+    def startup_flags(self):
+        return [flag for flag in self.api("/v1/flags")["flags"] if flag["kind"] == "writer_startup_prompt"]
+
+    def age_start(self, launch):
+        staged = claude_code.kickoff_path(launch["worktree"])
+        past = time.time() - shift_cli.STARTUP_SECONDS - 1
+        os.utime(staged, (past, past))
+
+    def test_writer_stuck_at_a_startup_question_is_named_and_reaches_the_owner_once(self):
+        settings = {"claude_code": [sys.executable], "claude_code_terminal": [sys.executable]}
+        for mode, begin in (("terminal", [{}]), ("app-or-terminal", [{}, {"refused": "refused"}])):
+            with (self.subTest(mode=mode), mock.patch.object(claude_code, "subprocess") as process,
+                  mock.patch.object(claude_close, "client_process", return_value=4321) as client):
+                _, _, _, launch, run = self.reserve(mode, **settings)
+                for options in begin:
+                    run(**options)
+                # A start that may only be slow is not reported.
+                self.assertNotIn("window", run())
+                client.assert_not_called()
+                self.age_start(launch)
+                stuck = run()
+                self.assertEqual(stuck["status"], "pending")
+                self.assertIn("probably waiting at a startup question", stuck["reason"])
+                flag, = self.startup_flags()
+                self.assertTrue(flag["notify_owner"])
+                self.assertEqual(flag["execution_id"], launch["execution_id"])
+                for part in (launch["session_name"], str(Path(launch["worktree"]).resolve()), "4321"):
+                    self.assertIn(part, flag["recovery"])
+                self.assertEqual(required_flag_actions([flag], [], "captain"), [])
+                run()
+                self.assertEqual(self.startup_flags(), [flag])
+                # An unknown process state changes nothing that the owner was told.
+                client.side_effect = ShiftError("no list")
+                self.assertIn("could not be checked", run()["reason"])
+                self.assertEqual(self.startup_flags(), [flag])
+                client.side_effect, client.return_value = None, None
+                self.assertIn("no process for its session is running", run()["reason"])
+                self.assertEqual(self.startup_flags(), [])
+                client.return_value = 4321
+                run()
+                self.assertEqual(len(self.startup_flags()), 1)
+                process.Popen.assert_called_once()
+                self.record(launch, claude_code.session_id_for(launch["session_identity"]["writer_nonce"]))
+                self.assertEqual(run()["status"], "confirmed")
+                self.assertEqual(self.startup_flags(), [])
+
     def test_modes_without_the_app_reject_app_options(self):
         for mode in ("terminal", "background"):
             _, _, _, _, run = self.reserve(mode)
@@ -616,8 +700,8 @@ class ClaudeCodeCaptainTest(ShiftFixture, unittest.TestCase):
         self.assertEqual((first["status"], first["background_id"]), ("starting", "44ef2d3c"))
         started, = self.starts()
         # Only the owner's own flags set permissions, and no ID is passed because --bg ignores it.
-        self.assertEqual(started["argv"][:4], ["--permission-mode", "manual", "--bg", "--name"])
-        self.assertEqual(started["argv"][5:], [claude_code.prompt(nonce)])
+        self.assertEqual(started["argv"][:4], ["--permission-mode", "manual", "--no-chrome", "--bg"])
+        self.assertEqual(started["argv"][6:], [claude_code.prompt(nonce)])
         self.assertEqual(Path(started["cwd"]).resolve(), worktree)
         self.assertFalse(started["marked"])
         self.assertEqual(claude_code.kickoff_path(worktree).read_text(encoding="utf-8"), launch["kickoff"])

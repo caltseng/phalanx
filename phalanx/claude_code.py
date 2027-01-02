@@ -273,6 +273,14 @@ def _carrying(worktree, nonce, home=None):
     return started, starting
 
 
+def _without_browser(command):
+    """Keep the owner's browser out of writers, which also skips Claude Code's startup question about it.
+
+    The owner's own --chrome in claude_code wins. This declines browser tools for one session only.
+    """
+    return command if {"--chrome", "--no-chrome"} & set(command) else [*command, "--no-chrome"]
+
+
 def writer_launch(launch, *, command=None, mode="terminal", home=None):
     """Return the writer's transcript state and the terminal argv and app arguments that start it.
 
@@ -303,13 +311,14 @@ def writer_launch(launch, *, command=None, mode="terminal", home=None):
             unclear = (f"Claude Code session {starting[0]} has this writer nonce queued but has not recorded its "
                        "first message; open it, answer any prompt there, then rerun")
     title = launch.get("session_name") or "Phalanx writer"
+    client = _without_browser(command or ["claude"])
     # `initiation` says who wants the task: the owner told this Captain to start writers as sessions.
     # The app decides separately whether the current turn may start one.
     return {"session_id": session["session_id"] if session else session_id, "worktree": worktree, "nonce": nonce,
             "session": session, "unclear": unclear, "in_terminal": bool(session) and session["session_id"] == session_id,
-            "argv": ([*(command or ["claude"]), "--bg", "--name", re.sub(r"[^\w .\[\]-]", " ", title), prompt(nonce)]
+            "argv": ([*client, "--bg", "--name", re.sub(r"[^\w .\[\]-]", " ", title), prompt(nonce)]
                      if mode == "background" else
-                     [*(command or ["claude"]), "--session-id", session_id, prompt(nonce)]),
+                     [*client, "--session-id", session_id, prompt(nonce)]),
             "start_session": {"initiation": "user_asked", "context": "fresh", "title": title[:APP_TITLE_LIMIT],
                               "prompt": prompt(nonce), "background": APP_BACKGROUND, "cwd": worktree,
                               "use_worktree": False}}
