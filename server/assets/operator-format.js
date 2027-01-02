@@ -235,15 +235,57 @@
   const mark = kind => icon(ICONS[kind] ? kind : "idle", "1em", { class: "status-mark mark-" + kind });
   const toolbarIcon = kind => icon(kind, "18");
 
-  function colorIdentity(id, node) {
+  function identityHash(id) {
     let hash = 2166136261;
     for (const char of id) hash = Math.imul(hash ^ char.charCodeAt(0), 16777619);
+    return hash >>> 0;
+  }
+
+  function colorIdentity(id, node, reserved) {
     // Golden-angle spacing avoids near-identical colors for neighboring ID hashes.
-    const hue = (hash >>> 0) * 137.508 % 360;
+    const hue = identityHash(id) * 137.508 % 360;
+    const [light, dark] = reserved || ["hsl(" + hue + " 65% 30%)", "hsl(" + hue + " 65% 74%)"];
     // Set the property through CSSOM; style attributes are blocked by the dashboard CSP.
-    node.style.setProperty("--identity-color",
-      "light-dark(hsl(" + hue + " 65% 30%), hsl(" + hue + " 65% 74%))");
+    node.style.setProperty("--identity-color", "light-dark(" + light + ", " + dark + ")");
     return node;
+  }
+
+  // [light, dark] pairs, one for each Captain the API can list. The first HELMET_FIRST_CHOICES are the furthest apart.
+  const HELMET_COLORS = [
+    ["#15586a", "#249ebd"], ["#8a7b1d", "#f5e05d"], ["#685bfc", "#c4c9fc"], ["#2e066b", "#9174f9"],
+    ["#84097f", "#fa6cf1"], ["#1d2f04", "#61911c"], ["#80361b", "#c5907e"], ["#d13760", "#f9356f"],
+    ["#227008", "#88bf7c"], ["#4d2641", "#c967ac"], ["#8d5a6a", "#f89fbb"], ["#523a9a", "#9d97c8"],
+    ["#37796d", "#72e5d0"], ["#537abb", "#477ed8"], ["#1c500e", "#4ace21"], ["#b0451a", "#ea5b1e"],
+    ["#914aa1", "#c951e4"], ["#aa27ed", "#cb91f4"], ["#675e2d", "#d5bf36"], ["#13284b", "#659dfb"],
+    ["#7a3258", "#ff4fb2"], ["#ad0445", "#eb7289"], ["#431c03", "#f88f4f"], ["#563e0e", "#967c4f"],
+    ["#3a00b6", "#787caa"]
+  ];
+  const HELMET_FIRST_CHOICES = 8;
+  const HELMET_KEY = "phalanx-scribe-helmets";
+  let helmets = savedHelmets();
+
+  function savedHelmets() {
+    try { return new Map(Object.entries(JSON.parse(localStorage.getItem(HELMET_KEY)) || {})); } catch { return new Map(); }
+  }
+
+  // Open Captains hold distinct colors until they end. Saving them keeps reloads and other tabs consistent.
+  function reserveHelmets(captains) {
+    const open = captains.filter(captain => captain.state !== "ended").map(captain => captain.id).sort();
+    const next = new Map();
+    const used = new Set();
+    const reserve = (id, color) => {
+      if (next.has(id) || used.has(color) || !Object.hasOwn(HELMET_COLORS, color)) return;
+      next.set(id, color);
+      used.add(color);
+    };
+    const saved = savedHelmets();
+    for (const held of [saved, helmets]) for (const id of open) if (held.has(id)) reserve(id, held.get(id));
+    for (const id of open) {
+      reserve(id, identityHash(id) % HELMET_FIRST_CHOICES);
+      reserve(id, HELMET_COLORS.findIndex((_, color) => !used.has(color)));
+    }
+    helmets = next;
+    try { localStorage.setItem(HELMET_KEY, JSON.stringify(Object.fromEntries(next))); } catch { /* Storage may be unavailable. */ }
   }
 
   // Vendor app icons, bundled unmodified; see runtime-icons/SOURCES.md. Other runtimes keep the tooling glyph.
@@ -298,8 +340,8 @@
     const word = captain?.live ? "live" : captain?.stale ? "stale" : captain?.state || "status unavailable";
     return colorIdentity(id, sessionNode(captain, { class: "captain-helmet",
       title: "Captain " + short(id) + " · " + word,
-      "aria-label": "Open Captain " + short(id), "data-focus": focus },
-    glyph(health, word, "captain")));
+      "aria-label": "Open Captain " + short(id), "data-focus": focus, "data-tooltip": "Captain " + short(id) },
+    glyph(health, word, "captain")), HELMET_COLORS[helmets.get(id)]);
   }
 
   function machineMarker(name) {
@@ -310,5 +352,5 @@
   window.PhalanxOperatorFormat = { brand, label, short, firstLine, epoch, localTime, stamp, ago, updateAge,
     flagKind, flagName, flagActor,
     closedTiming, sessionTarget, sessionNode, prNumber, outcomeKey, legacySupersedingItem, shortfall, tone,
-    toolbarIcon, runtimeIcon, glyph, flagGlyph, captainEnvironment, captainHelmet, machineMarker };
+    toolbarIcon, runtimeIcon, glyph, flagGlyph, captainEnvironment, captainHelmet, reserveHelmets, machineMarker };
 })();

@@ -367,6 +367,137 @@
     }
   }
   const section = id => root.querySelector(".sec-" + id);
+  // Distance in OKLab, where about 0.02 is the smallest difference people notice side by side.
+  function colorDistance(first, second) {
+    const [a, b] = [first, second].map(color => {
+      const [red, green, blue] = color.match(/[\d.]+/g).slice(0, 3).map(value => {
+        const channel = Number(value) / 255;
+        return channel <= .04045 ? channel / 12.92 : ((channel + .055) / 1.055) ** 2.4;
+      });
+      const l = Math.cbrt(.4122214708 * red + .5363325363 * green + .0514459929 * blue);
+      const m = Math.cbrt(.2119034982 * red + .6806995451 * green + .1073969566 * blue);
+      const s = Math.cbrt(.0883024619 * red + .2817188376 * green + .6299787005 * blue);
+      return [.2104542553 * l + .793617785 * m - .0040720468 * s,
+        1.9779984951 * l - 2.428592205 * m + .4505937099 * s,
+        .0259040371 * l + .7827717662 * m - .808675766 * s];
+    });
+    return Math.hypot(...a.map((value, index) => value - b[index]));
+  }
+
+  async function checkOpenCaptains() {
+    const refresh = () => root.querySelector('[data-action="refresh"]').click();
+    const previous = captains.slice();
+    const previousWriter = running.writer;
+    const priorTheme = document.documentElement.dataset.theme;
+    // These IDs share a first-choice color, and their hashed hues are within 3 degrees.
+    const colliding = ["cfcd208495d565ef66e7dff9f98764da", "11b921ef080f7736089c757404650e40",
+      "a01610228fe998f515a72dd730294d87", "1f3202d820180a39f736f20fce790de8"];
+    const helmet = id => root.querySelector('[data-focus="captain-helmet:' + id + '"]');
+    const color = node => getComputedStyle(node.querySelector(".mark-captain")).color;
+    const checkDistinct = (ids, minimum) => {
+      for (const theme of ["light", "dark"]) {
+        document.documentElement.dataset.theme = theme;
+        const colors = ids.map(id => color(helmet(id)));
+        for (const [index, one] of colors.entries()) for (const other of colors.slice(index + 1)) {
+          const distance = colorDistance(one, other);
+          assert(distance >= minimum, theme + ": open Captains " + one + " and " + other + " are only " +
+            distance.toFixed(3) + " apart");
+        }
+      }
+    };
+    const styles = ids => ids.map(id => helmet(id).getAttribute("style")).join("|");
+    const open = (id, values) => ({ id, state: "active", live: true, stale: false, heartbeatAt: now,
+      sessionLink: sessionLink(null), runtime: "codex", machineName: "workstation", ...values });
+    const rows = [
+      open(colliding[0], { wakeCount: 12345, compactionCount: 128, focus: ["item-run"] }),
+      open(colliding[1], { live: false, stale: true, heartbeatAt: minutesBeforeClose(23 * 60 + 58), wakeCount: 7 }),
+      open(colliding[2], { state: "ending", handoffNote: "Handing off", compactionCount: 0 }),
+      { ...open("ended-row", { compactionCount: 3 }), state: "ended", live: false }
+    ];
+    captains.splice(0, captains.length, ...rows);
+    running.writer = { ...running.writer, captainId: colliding[0] };
+    refresh();
+    await tick();
+    const first = colliding.slice(0, 3);
+    checkDistinct(first, .12);
+    const held = styles(first);
+
+    const group = root.querySelector(".ended-captains");
+    const wasOpen = group.open;
+    group.open = true;
+    const lines = [...root.querySelectorAll(".captains .line")];
+    assert(lines.length === 4, "Alignment covers open and ended Captain rows");
+    for (const [name, index] of [["heartbeat", 2], ["wakes", 3], ["compactions", 4], ["focus", 5]]) {
+      const cells = lines.map(line => line.children[index]).filter(cell => cell.textContent);
+      const lefts = cells.map(cell => cell.getBoundingClientRect().left);
+      assert(cells.length > 1 && Math.max(...lefts) - Math.min(...lefts) < 1,
+        "Captain " + name + " lines up at " + innerWidth + "px: " + lefts.join(", "));
+      // scrollWidth rounds, which hides a clip of less than a pixel that still draws an ellipsis.
+      if (name !== "focus") assert(cells.every(cell => {
+        const text = document.createRange();
+        text.selectNodeContents(cell);
+        return text.getBoundingClientRect().width <= cell.getBoundingClientRect().width;
+      }),
+        "Captain " + name + " is not cut off at " + innerWidth + "px");
+    }
+    assert(lines.every(line => {
+      const [mark, name] = line.children;
+      return mark.getBoundingClientRect().right <= name.getBoundingClientRect().left &&
+        name.scrollWidth <= name.clientWidth;
+    }), "The helmet leads an unclipped Captain name and state at " + innerWidth + "px");
+    group.open = wasOpen;
+    assert(first.every(id => helmet(id).closest(".line").textContent.includes("Captain " + id.slice(0, 8))),
+      "Captain rows always show the short ID");
+
+    const assigned = item("run").closest("li").querySelector(".captain-helmet");
+    assert(color(assigned) === color(helmet(colliding[0])), "Work rows use the open Captain's reserved color");
+    const priorFocus = document.activeElement;
+    assigned.focus({ preventScroll: true, focusVisible: true });
+    const tooltip = getComputedStyle(assigned, "::after");
+    assert(document.activeElement === assigned && tooltip.content === '"Captain ' + colliding[0].slice(0, 8) + '"' &&
+      assigned.title.includes(colliding[0].slice(0, 8)),
+    "A work-row helmet reveals the short ID on focus and hover, even without a session link");
+    assigned.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    assert(getComputedStyle(assigned, "::after").content === "none", "Escape dismisses the helmet's focus tooltip");
+    priorFocus.focus({ preventScroll: true });
+
+    // A second copy of the module stands in for another tab or a reload.
+    const loaded = window.PhalanxOperatorFormat;
+    await new Promise((resolve, reject) => {
+      const script = document.createElement("script");
+      script.src = "../server/assets/operator-format.js?reload";
+      script.onload = resolve;
+      script.onerror = reject;
+      document.head.append(script);
+    });
+    const reloaded = window.PhalanxOperatorFormat;
+    window.PhalanxOperatorFormat = loaded;
+    assert(first.map(id => reloaded.captainHelmet(id).getAttribute("style")).join("|") === held,
+      "A reloaded view keeps every open Captain's color");
+
+    // Colors stay put when a colliding Captain arrives, one goes stale and another ends.
+    captains.splice(0, captains.length, open(colliding[3]), { ...rows[0], live: false, stale: true },
+      rows[2], { ...rows[1], state: "ended", stale: false });
+    refresh();
+    await tick();
+    assert(styles([first[0], first[2]]) === [held.split("|")[0], held.split("|")[2]].join("|"),
+    "Open Captains keep their colors while others come and go");
+    checkDistinct([first[0], first[2], colliding[3]], .12);
+
+    const full = Array.from({ length: 25 }, (_, index) => "full-page-" + index);
+    captains.splice(0, captains.length, ...full.map(id => open(id)));
+    refresh();
+    await tick();
+    checkDistinct(full, .08);
+
+    if (priorTheme) document.documentElement.dataset.theme = priorTheme;
+    else delete document.documentElement.dataset.theme;
+    running.writer = previousWriter;
+    captains.splice(0, captains.length, ...previous);
+    refresh();
+    await tick();
+  }
+
   function checkCompactRows() {
     const line = id => item(id).closest("li").querySelector(".line");
     for (const id of ["queue", "resumed"]) {
@@ -387,9 +518,6 @@
       "Captain color follows the same identity across active and completed rows");
     const helmets = [...root.querySelectorAll(".captains .captain-helmet")];
     assert(new Set(helmets.map(color)).size === helmets.length, "Captain identities have distinct colors");
-    const hue = node => Number(/hsl\(([\d.]+)/.exec(node.getAttribute("style"))[1]);
-    const difference = Math.abs(hue(captain) - hue(root.querySelector('[data-focus="captain-helmet:cap-2"]')));
-    assert(Math.min(difference, 360 - difference) > 20, "Adjacent Captain IDs do not receive nearly identical colors");
     assert(active.getAttribute("href") === copilotUrl && closed.getAttribute("href") === copilotUrl,
       "Active and completed helmets use only the recorded Captain link");
     const assigned = line("run").querySelector(".item-captain");
@@ -851,6 +979,7 @@
         JSON.stringify({ health: health.textContent, counts: summary.querySelector(".counts").textContent }));
       checkClosedTiming();
       checkCompactRows();
+      await checkOpenCaptains();
       checkNeedsRows();
       await checkFlagRows();
       if (innerWidth <= 760) {
@@ -1316,6 +1445,7 @@
       "GitHub Copilot app · workstation|Claude Code · workstation|Codex · laptop|Tooling unknown · Machine not reported by this Captain client",
       "Captain icons expose tooling and honest unknown metadata in details");
     checkCompactRows();
+    await checkOpenCaptains();
     assert(/heartbeat \d+s ago/.test(section("captains").textContent), "Heartbeat age has context and ago");
     assert(section("captains").querySelector("time").getAttribute("aria-label").includes("T"), "Absolute time accessible");
     const formation = item("run").closest("li").querySelector(".mark-run");
