@@ -80,6 +80,8 @@ list for one that has them.
    `archive_session`. Run `phx shift archive-check --session <listed session_id>
    --by <your native session ID> --native-archived "<what list_sessions showed>"`.
 
+For any other session you may archive:
+
 1. Verify the session's state and workspace scope, then immediately run
    `phx shift archive-check --session <ID> --by <your native session ID>`.
    A registered writer supplies its item and exact execution, even if the item was rerun.
@@ -100,7 +102,7 @@ list for one that has them.
    Git timeouts twice with backoff before recording a blocker; other failures aren't retried.
 2. If true and still eligible, call the runtime archive-session tool once. If the native
    operation also removes the direct Git worktree and cannot be scoped to the session alone,
-   skip it and record that capability gap. Listed Claude desktop app writers follow the steps above.
+   skip it and record that capability gap. Listed Claude desktop app writers follow their own steps above.
    Verify the returned session and outcome. On a missing
    or uncertain receipt, inspect the exact native session and reconcile with
    `phx shift archive-status --session <ID> --by <your native session ID>` before any retry;
