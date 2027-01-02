@@ -20,7 +20,7 @@ from .api_client import quote_segment as _q
 from .charter import ShiftError
 from .session_links import PREFIX
 from .shift_archive import archive_check, archive_result, archive_status, cleanup_handoff
-from .tool_path import find_tool
+from .tool_path import find_tool, require_tool
 
 # Long enough for an owner who is reading or replying between turns.
 IDLE_SECONDS = 120
@@ -59,7 +59,7 @@ def processes():
             result = _run([str(shell), "-NoProfile", "-NonInteractive", "-Command", _LIST_WINDOWS])
             rows = json.loads(result.stdout)
         else:
-            result = _run(["ps", "-axww", "-o", "pid=,ppid=,command="])
+            result = _run([require_tool("ps"), "-axww", "-o", "pid=,ppid=,command="])
             rows = [(line.split(None, 2) + [""])[:3] for line in result.stdout.splitlines() if line.strip()]
         found = {int(pid): (int(parent), command or "") for pid, parent, command in rows}
     except (OSError, KeyError, ValueError, TypeError, subprocess.SubprocessError) as error:

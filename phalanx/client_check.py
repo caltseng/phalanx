@@ -13,12 +13,15 @@ from pathlib import Path
 import re
 import subprocess
 
+from .tool_path import require_tool, tool_environment
+
 DEFAULT_WORK_COMMAND = "python -m phalanx work"
 PROBE_TIMEOUT_SECONDS = 120
 # Writer sessions start from the kickoff text, not the Captain wrapper's interpreter environment.
 _WRAPPER_ENVIRONMENT = ("PYTHONPATH", "PYTHONHOME")
 _KICKOFF_WORK = re.compile(r"`\$work ([a-z][a-z-]*)")
 _SHIFT_PROMPT = re.compile(r"(?:shift prompt|\$shift_prompt) ([a-z][a-z-]*)")
+_PROGRAM = re.compile(r'\s*(?:"([^"]+)"|(\S+))')
 _PHX_WORK = re.compile(r"`phx work ([a-z][a-z-]*)")
 
 
@@ -47,11 +50,17 @@ def kickoff_references():
 
 @cache
 def _probe(work_command, cwd):
-    environment = {key: value for key, value in os.environ.items() if key.upper() not in _WRAPPER_ENVIRONMENT}
+    environment = {key: value for key, value in tool_environment().items()
+                   if key.upper() not in _WRAPPER_ENVIRONMENT}
     completed = subprocess.run(f"{work_command} client", shell=True, cwd=cwd, env=environment,
                                stdin=subprocess.DEVNULL, capture_output=True, text=True,
                                timeout=PROBE_TIMEOUT_SECONDS)
     if completed.returncode:
+        # The shell looked the program up on the trusted PATH; cmd reports a missing one only as exit 1.
+        if completed.returncode == (1 if os.name == "nt" else 127) and (match := _PROGRAM.match(work_command)):
+            program = match[1] or match[2]
+            if os.path.isabs(program) or not os.path.dirname(program):
+                require_tool(program)
         detail = (completed.stderr or completed.stdout).strip().splitlines()
         raise ValueError(f"exit {completed.returncode}: {detail[-1] if detail else 'no output'}")
     try:
@@ -73,6 +82,8 @@ def client_check(config):
     result = {"ok": True, "work_command": command, "active_client": active, "kickoff_references": expected}
     try:
         reported = _probe(command, cwd)
+    except FileNotFoundError as error:
+        reason = f"`{command} client` cannot start: {error}"
     except (OSError, subprocess.SubprocessError, ValueError) as error:
         reason = f"`{command} client` failed ({error}); it likely runs a client older than the active one"
     else:

@@ -91,6 +91,14 @@ def find_tool(name):
     return None
 
 
+def require_tool(name):
+    """Return the full path of a tool, or raise an OSError that says which one is missing."""
+    found = find_tool(name)
+    if found is None:
+        raise FileNotFoundError(f"{name!r} was not found on PATH; relative and writer-writable directories are ignored")
+    return found
+
+
 def tool_environment():
     """Return this environment for a host tool, so the helpers it starts follow the same rule."""
     environment = {key: value for key, value in os.environ.items() if key != "PATH"}

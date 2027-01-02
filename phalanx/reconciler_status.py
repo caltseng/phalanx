@@ -11,6 +11,7 @@ from time import monotonic, sleep
 
 from .file_lock import try_file_lock
 from .json_utils import write_json
+from .tool_path import require_tool, tool_environment
 
 RECEIPT = "reconciler-status.json"
 LIVE_LOCK = "reconciler-live.lock"
@@ -83,7 +84,7 @@ def windows_task_command(name, command):
     if os.name != "nt":
         raise ValueError("--windows-task is only supported on Windows")
     # Scheduler commands do not need access to Phalanx credentials.
-    env = {key: value for key, value in os.environ.items() if not key.upper().startswith("PHALANX_")}
+    env = {key: value for key, value in tool_environment().items() if not key.upper().startswith("PHALANX_")}
     env["PHX_STATUS_TASK"] = name
     script = (
         "$ErrorActionPreference='Stop'; "
@@ -93,7 +94,8 @@ def windows_task_command(name, command):
         "$task = $tasks[0]; " + command
     )
     try:
-        result = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
+        result = subprocess.run([require_tool("powershell.exe"), "-NoProfile", "-NonInteractive",
+                                 "-Command", script],
                                 stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=15, env=env,
                                 check=False)
     except subprocess.TimeoutExpired as error:

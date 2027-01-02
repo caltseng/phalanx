@@ -12,6 +12,7 @@ from .file_lock import try_file_lock
 from .json_utils import write_json
 from .preview_budget import PreviewBudgetExceeded, remaining, time_slice
 from . import reclaim_fence as fence
+from .tool_path import require_tool
 from .worktree_inventory import ScopeRejected, exact_targets
 from .workspaces import WorkspaceError
 
@@ -76,7 +77,8 @@ def maintenance_status(config):
 
 
 def _command(argv):
-    return subprocess.run(argv, capture_output=True, check=True, text=True, timeout=remaining(10)).stdout
+    return subprocess.run([require_tool(argv[0]), *argv[1:]], capture_output=True, check=True, text=True,
+                          timeout=remaining(10)).stdout
 
 
 def _posix_processes():

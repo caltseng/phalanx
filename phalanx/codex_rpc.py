@@ -5,12 +5,12 @@ import os
 from pathlib import Path
 from queue import Empty, Queue
 import re
-import shutil
 import subprocess
 import threading
 import time
 
 from . import codex_socket
+from .tool_path import require_tool, tool_environment
 
 
 SOCKET_REPAIR = ("Start or restart the configured Codex app-server on its private Unix socket, "
@@ -49,13 +49,16 @@ class AppServer:
         if self.socket_path is not None:
             return
         if command is None:
-            executable = shutil.which("codex")
-            if not executable:
-                raise FileNotFoundError("Codex CLI not found on PATH; set codex_app_server in the shift config")
-            command = [executable, "app-server"]
+            command = ["codex", "app-server"]
+        try:
+            executable = require_tool(command[0])
+        except FileNotFoundError as error:
+            raise FileNotFoundError(f"Cannot start codex app-server: {error}; install it or set codex_app_server "
+                                    "in the shift config") from None
         self.proxy = proxy
         try:
-            self.process = subprocess.Popen(list(command), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            self.process = subprocess.Popen([executable, *command[1:]], env=tool_environment(),
+                                            stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                             stderr=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace")
         except OSError as error:
             raise OSError(f"Cannot start codex app-server: {error.strerror or error}") from error
