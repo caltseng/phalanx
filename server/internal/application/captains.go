@@ -576,6 +576,11 @@ func (a *App) CaptainHeartbeat(ctx context.Context, id string, request contract.
 			return err
 		}
 		if request.State == "active" {
+			if present(request.HandoffNote) {
+				if err := recordHandoffStart(tx, id, now); err != nil {
+					return err
+				}
+			}
 			if wake > row.WakeCount {
 				if err := recordCaptainWake(tx, row, now); err != nil {
 					return err
@@ -699,7 +704,8 @@ func (a *App) CurrentCaptain(ctx context.Context, sessionRef string) (any, error
 		}
 		candidates := []candidate{}
 		for _, row := range live {
-			if row.State == "active" {
+			// An exact session lookup still finds a successor on trial; routing keeps its predecessor.
+			if row.State == "active" && (sessionRef != "" || !onTrial(row, current)) {
 				candidates = append(candidates, candidate{ID: row.ID, SessionRef: row.SessionRef})
 			}
 		}

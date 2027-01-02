@@ -423,6 +423,9 @@ func (a *App) RegisterWriter(ctx context.Context, itemID, executionID string, re
 		if err := requireHandoffCaptain(tx, executionID, request.CaptainID, a.Clock()); err != nil {
 			return err
 		}
+		if err := requireOffTrial(tx, captain, a.Clock()); err != nil {
+			return err
+		}
 		admission, err := admissionSnapshot(tx, nil, a.Clock())
 		if err != nil {
 			return err

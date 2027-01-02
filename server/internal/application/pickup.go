@@ -57,7 +57,7 @@ func pickupSnapshot(tx storage.Tx, now time.Time) (pickupContext, error) {
 	sort.Strings(ids)
 	for _, id := range ids {
 		row := result.Live[id]
-		if row.State != "active" {
+		if row.State != "active" || onTrial(row, result.Live) {
 			continue
 		}
 		pickup, err := captainPickup(row)

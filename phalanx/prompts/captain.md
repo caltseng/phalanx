@@ -108,10 +108,11 @@ native Captain is lost or degraded warrants safety recovery.
    Save `captain.id` (recover it by exact session ref if lost) and read the predecessor's
    `handoff_note` and `open_intents`. Naming is in *Owner input after handoff*.
 2. Tell your predecessor's verified native `session_ref` your ID and binding once; never rename
-   it. Give inherited writers your native session ID and report messaging failures.
-3. Open or focus status's `dashboard_url` in the runtime's browser or preview if it has one,
-   reusing an open one; otherwise give the owner the link. Never put credentials in the URL.
-4. After capacity fill, successors follow *Predecessor cleanup* (`phx shift prompt cleanup`).
+   it. While wakes return `handoff_trial`, do only what it says. Then give inherited writers your
+   native ID and, after capacity fill, follow *Predecessor cleanup* (`phx shift prompt cleanup`).
+3. Optional, after that wake's work: open `dashboard_url` in the runtime's browser or preview,
+   never through desktop or computer control. Otherwise, or if that would prompt, link it.
+   Never put credentials in the URL.
 
 ## Every wake
 
@@ -238,13 +239,13 @@ Claude: archive `finished_writers.to_archive`.
 
 ## Ending a shift
 
-1. Confirm, withdraw or abandon your unconfirmed launches, then run
-   `phx shift handoff --captain <id> --note "<charter revision; stage evidence; open blocker records; holds/pending verification; cleanup>"`.
-   It marks you `ending`; settle your remaining `open_intents`.
-2. If there are no `successors`, [create a session](../../docs/direct-path.md#runtime-capabilities)
-   with the returned `session_name`, `kickoff` and the shift's wake schedule unless one already exists.
-3. Once you own no intents, run `phx shift heartbeat --captain <id> --state ended` and stop
-   coordinating. Await the successor only if its launch step says so.
+1. Run `phx shift handoff --captain <id> --note "<charter revision; stage evidence; open blocker records; holds/pending verification; cleanup>"`.
+   If `successor.status` is `none`, [create one session](../../docs/direct-path.md#runtime-capabilities)
+   with returned `session_name`, `kickoff` and wake schedule unless one exists.
+2. Until `ready`, stay on shift: work every wake and rerun step 1.
+   Never create another successor; the server tells the owner.
+3. `ready` marks you `ending`: launch nothing, settle `open_intents`, then run
+   `phx shift heartbeat --captain <id> --state ended` and stop coordinating.
    After 30 minutes `ending`, any live Captain or keeper may recover your intents.
 4. Immediately run *Retirement sweep* in `phx shift prompt cleanup` before dropping cleanup
    continuity. Never delay handoff or successor startup for cleanup.

@@ -1,10 +1,12 @@
 """`shift claude-captain`: config setup, one visible session, exact resume and owner-only trust."""
 
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
 import json
 import os
 from pathlib import Path
+import sqlite3
 import sys
 from tempfile import TemporaryDirectory
 import unittest
@@ -670,7 +672,8 @@ class ClaudeCaptainSessionTest(ShiftFixture, unittest.TestCase):
         self.assertNotEqual(started["session_id"], session_id)
         self.assertIn(f"--session-ref {started['session_id']} --parent {captain['id']}", self.kickoff())
         self.assertIn("# Phalanx Captain", self.kickoff())
-        # Retries and the keeper find that start.
+        # Retries and the keeper find that start, although the retiring Captain keeps waking on shift.
+        shift.heartbeat(self.api, self.charter, captain["id"], wake=True)
         self.assertEqual([self.open(handoff=handoff)["status"], self.open()["status"], self.keep()["status"]],
                          ["pending"] * 3)
         self.transcript(started["session_id"])
@@ -682,8 +685,221 @@ class ClaudeCaptainSessionTest(ShiftFixture, unittest.TestCase):
             self.assertEqual((checked["status"], checked["captain_id"], checked["wake_count"]),
                              (status, successor["id"], wakes))
         self.popen.assert_not_called()
-        self.assertEqual(self.api(f"/v1/captains/{captain['id']}")["state"], "ending")
+        self.assertEqual(self.api(f"/v1/captains/{captain['id']}")["state"], "active")
+        self.assertEqual(self.ending(captain)["captain"]["state"], "ending")
         self.assertEqual(self.api(f"/v1/captains/{successor['id']}")["parent_id"], captain["id"])
+
+    def go_stale(self, captain):
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute("UPDATE captains SET heartbeat_at='2000-01-01T00:00:00+00:00' WHERE id=?", (captain["id"],))
+
+    def test_captain_whose_successor_failed_stays_the_hosts_captain(self):
+        session_id, captain = self.started_captain()
+        handoff = self.ending(captain)
+        failed = self.open(handoff=handoff)["session_id"]
+        self.launched()
+        self.transcript(failed)
+        shift.heartbeat(self.api, self.charter, self.register(failed, parent_id=captain["id"])["id"], state="ended")
+        # No command starts an unrelated second Captain, and the Captain itself never repeats the handoff.
+        for found in (self.open(), self.keep()):
+            self.assertEqual((found["status"], found["captain_id"]), ("registered", captain["id"]))
+        self.assertEqual(self.open(handoff=handoff)["status"], "ended")
+        self.popen.assert_not_called()
+        # The keeper still recovers it after a crash.
+        self.crash()
+        self.go_stale(captain)
+        with self.later():
+            self.assertEqual((self.keep()["status"], self.launched()[0][2]), ("resuming", session_id))
+        self.client(session_id)
+        self.transcript(session_id)
+        shift.heartbeat(self.api, self.charter, captain["id"], wake=True)
+        # The owner's repeat is linked to it, and is itself started only once.
+        again = self.open(handoff=handoff, restart=True)
+        self.assertEqual(again["status"], "starting")
+        self.assertIn(f"--parent {captain['id']}", self.kickoff())
+        self.launched()
+        self.assertEqual(self.open(handoff=handoff)["status"], "pending")
+        self.popen.assert_not_called()
+
+    def test_keeper_recovers_a_captain_lost_before_its_successor_registered(self):
+        session_id, captain = self.started_captain()
+        handoff = self.ending(captain)
+        started = self.open(handoff=handoff)["session_id"]
+        self.launched()
+        self.assertEqual(self.keep()["status"], "pending")
+        self.crash(record_left=False)
+        self.go_stale(captain)
+        with self.later():
+            self.assertEqual((self.keep()["status"], self.launched()[0][2]), ("resuming", session_id))
+        self.client(session_id)
+        self.transcript(session_id)
+        shift.heartbeat(self.api, self.charter, captain["id"], wake=True)
+        self.assertEqual(self.keep()["status"], "registered")
+        # Its next handoff check finds the same successor instead of opening another.
+        checked = self.open(handoff=handoff)
+        self.assertEqual((checked["status"], checked["session_id"]), ("pending", started))
+        self.popen.assert_not_called()
+
+    def opened_by_passes(self, passes):
+        """Run keeper passes ten minutes apart while nothing that opens ever answers."""
+        with self.later():
+            statuses = [self.keep()["status"] for _ in range(passes)]
+        opened = self.popen.call_count
+        self.popen.reset_mock()
+        return statuses, opened
+
+    def test_keeper_opens_a_bounded_number_of_terminals_for_a_lost_retiring_captain(self):
+        for launched, directory_left, expected in ((False, True, ["resuming", "starting"]),
+                                                   (True, True, ["resuming"]),
+                                                   (True, False, []), (False, False, ["starting"])):
+            with self.subTest(successor_launched=launched, directory_left=directory_left):
+                self.cwd = self.home / f"captain-{launched}-{directory_left}"
+                self.cwd.mkdir()
+                session_id, captain = self.started_captain()
+                handoff = self.ending(captain)
+                if launched:
+                    waiting = self.open(handoff=handoff)["session_id"]
+                    self.launched()
+                self.crash()
+                self.go_stale(captain)
+                if not directory_left:
+                    self.cwd.rmdir()
+                statuses, opened = self.opened_by_passes(8)
+                self.assertEqual((statuses, opened), (expected + ["pending"] * (8 - len(expected)), len(expected)))
+                if launched:  # The successor that may still be waiting is never joined by another.
+                    self.assertEqual(self.keep()["session_id"], waiting)
+                self.assertEqual(self.api(f"/v1/captains/{captain['id']}")["successors"], [])
+                shift.heartbeat(self.api, self.charter, captain["id"], state="ended")
+                claude_code.transcript_path(self.cwd, session_id).unlink()
+                self.path.with_name("captain-claude.claude-captain.json").unlink()
+
+    def test_keeper_repeats_a_closed_successor_once_when_its_captain_never_comes_back(self):
+        _, captain = self.started_captain()
+        handoff = self.ending(captain)
+        waiting = self.open(handoff=handoff)["session_id"]
+        self.launched()
+        self.assertIn("another successor that hasn't ended", self.kickoff())
+        self.crash()
+        self.go_stale(captain)
+        self.client(waiting, pid=5151, alive=False)
+        with self.later():
+            self.assertEqual([self.keep()["status"] for _ in range(6)],
+                             ["resuming", "pending", "starting"] + ["pending"] * 3)
+        self.assertEqual(self.popen.call_args.args[0][3:5], ["--session-id", waiting])
+        self.assertEqual(self.popen.call_count, 2)
+
+    def test_captain_that_outlived_its_successor_is_recovered_each_time_it_worked_again(self):
+        session_id, captain = self.started_captain()
+        handoff = self.ending(captain)
+        failed = self.open(handoff=handoff)["session_id"]
+        self.launched()
+        self.transcript(failed)
+        successor = self.register(failed, parent_id=captain["id"])
+        for _ in range(shift.SUCCESSOR_WAKES):
+            shift.heartbeat(self.api, self.charter, successor["id"], wake=True)
+        shift.heartbeat(self.api, self.charter, successor["id"], state="ended")
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute("UPDATE captains SET heartbeat_at='1999-01-01T00:00:00+00:00' WHERE id=?", (successor["id"],))
+        self.crash()
+        self.go_stale(captain)
+        with self.later():
+            self.assertEqual((self.keep()["status"], self.launched()[0][2]), ("resuming", session_id))
+
+    def test_handoff_check_lets_the_keeper_recover_its_captain_again(self):
+        session_id, captain = self.started_captain()
+        handoff = self.ending(captain)
+        self.crash()
+        self.go_stale(captain)
+        with self.later():
+            self.assertEqual([self.keep()["status"] for _ in range(3)], ["resuming", "starting", "pending"])
+        self.popen.reset_mock()
+        # The owner reopens the Captain by hand, and it checks its handoff.
+        self.client(session_id)
+        self.transcript(session_id)
+        shift.heartbeat(self.api, self.charter, captain["id"], wake=True)
+        self.assertEqual(self.open(handoff=handoff)["status"], "pending")
+        self.crash()
+        self.go_stale(captain)
+        with self.later():
+            self.assertEqual((self.keep()["status"], self.launched()[0][2]), ("resuming", session_id))
+
+    def test_keeper_never_revives_a_captain_whose_successor_took_over(self):
+        session_id, captain = self.started_captain()
+        handoff = self.ending(captain)
+        started = self.open(handoff=handoff)["session_id"]
+        self.launched()
+        self.transcript(started)
+        successor = self.register(started, parent_id=captain["id"])
+        self.crash()
+        self.go_stale(captain)
+        for _ in range(shift.SUCCESSOR_WAKES):
+            shift.heartbeat(self.api, self.charter, successor["id"], wake=True)
+        revision = self.charter["revision"]
+        # It rotates on: only the newest Captain is this host's, although the first was never retired.
+        shift.heartbeat(self.api, self.charter, successor["id"], handoff_note="note")
+        self.transcript(OTHER)
+        newest = self.register(OTHER, parent_id=successor["id"])
+        shift.heartbeat(self.api, self.charter, successor["id"], state="ended")
+        for recorded in (True, False):
+            if not recorded:
+                self.path.with_name("captain-claude.claude-captain.json").unlink()
+            with self.later():
+                found = self.keep(charter_revision=revision)
+            self.assertEqual((found["status"], found["captain_id"]), ("registered", newest["id"]))
+        shift.heartbeat(self.api, self.charter, newest["id"], state="ended", handoff_note="Stop condition met: done")
+        with self.later():
+            self.assertEqual([self.keep(charter_revision=revision)["status"] for _ in range(3)], ["nothing_to_keep"] * 3)
+        self.popen.assert_not_called()
+
+    def test_owner_stop_of_a_successor_never_revives_its_stale_predecessor(self):
+        for wakes in (0, shift.SUCCESSOR_WAKES):
+            with self.subTest(wakes=wakes):
+                session_id, captain = self.started_captain()
+                handoff = self.ending(captain)
+                started = self.open(handoff=handoff)["session_id"]
+                self.launched()
+                self.transcript(started)
+                successor = self.register(started, parent_id=captain["id"])
+                self.crash()
+                self.go_stale(captain)
+                for _ in range(wakes):
+                    shift.heartbeat(self.api, self.charter, successor["id"], wake=True)
+                shift.heartbeat(self.api, self.charter, successor["id"], state="ended",
+                                handoff_note="Stop condition met: done")
+                with self.later():
+                    self.assertEqual([self.keep(charter_revision=self.charter["revision"])["status"] for _ in range(3)],
+                                     ["nothing_to_keep"] * 3)
+                self.popen.assert_not_called()
+                shift.heartbeat(self.api, self.charter, captain["id"], state="ended")
+                for ended in (session_id, started):
+                    claude_code.transcript_path(self.cwd, ended).unlink()
+                self.path.with_name("captain-claude.claude-captain.json").unlink(missing_ok=True)
+
+    def test_repeated_handoff_still_knows_the_retiring_captains_process(self):
+        session_id, captain = self.started_captain()
+        handoff = self.ending(captain)
+        failed = self.open(handoff=handoff)["session_id"]
+        self.launched()
+        self.transcript(failed)
+        shift.heartbeat(self.api, self.charter, self.register(failed, parent_id=captain["id"])["id"], state="ended")
+        self.open(handoff=handoff, restart=True)
+        self.launched()
+        self.crash(record_left=False)
+        self.go_stale(captain)
+        with self.later():
+            self.assertEqual((self.keep()["status"], self.launched()[0][2]), ("resuming", session_id))
+
+    def test_app_reports_a_successor_that_ended_until_the_owner_repeats_the_handoff(self):
+        _, captain = self.started_captain()
+        handoff = self.ending(captain)
+        self.config["claude_code_launch"] = "app"
+        self.open(handoff=handoff)
+        failed = self.register(OTHER, parent_id=captain["id"])
+        shift.heartbeat(self.api, self.charter, failed["id"], state="ended")
+        self.assertEqual(self.open(handoff=handoff)["status"], "ended")
+        self.assertIn("start_session", self.open(handoff=handoff, restart=True))
+        self.assertEqual(self.open(handoff=handoff)["status"], "pending")
+        self.popen.assert_not_called()
 
     def test_app_handoff_returns_one_start_and_falls_back_only_when_refused(self):
         _, captain = self.started_captain()

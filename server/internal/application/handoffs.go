@@ -160,6 +160,12 @@ func (a *App) Handoff(ctx context.Context, request contract.Handoff, actor strin
 			} else if !coordinating {
 				return nil, &Conflict{"Captain " + destination.ID + " is not live and active; choose a live Captain"}
 			}
+			// Handing over the predecessor's whole shift ends the trial instead.
+			if !sameText(destination.ParentID, request.SourceCaptainID) {
+				if err := requireOffTrial(tx, destination, now); err != nil {
+					return nil, err
+				}
+			}
 			targets, err := handoffTargets(tx, request)
 			if err != nil {
 				return nil, err

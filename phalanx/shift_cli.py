@@ -179,7 +179,7 @@ def configure_shift_parser(shift):
     review.add_argument("--kind", required=True, help="the flag's kind, for example merge_outside_check_in_target")
     review.add_argument("--outcome", required=True, help="what you verified and concluded")
     end = actions.add_parser("handoff", parents=[shared],
-                             help="start ending this shift and get the successor's name and kickoff")
+                             help="save the handoff, get the successor's name and kickoff, and end once it is ready")
     end.add_argument("--captain", required=True)
     end.add_argument("--note", required=True, help="what your successor needs to know")
     retire = actions.add_parser("retire-reconciler", parents=[shared],
@@ -645,6 +645,14 @@ def _claude_close_command(api, config, charter, args):
     return claude_close.close_finished(api, config, charter, args.captain)
 
 
+def _wake_command(api, config, charter, captain_id):
+    result = shift.wake(api, charter, captain_id, config=config)
+    if "handoff_trial" in result:
+        return result
+    return {**result, "maintenance": maintenance_status(config),
+            **_close_finished_writers(api, config, charter, captain_id)}
+
+
 def _close_finished_writers(api, config, charter, captain_id):
     """Close completed Claude Code writers on a wake. A failure is shown without hiding the wake's status."""
     if config.get("runtime") != claude_code.RUNTIME or config.get("workspace_read_only"):
@@ -815,9 +823,7 @@ def run_shift(args):
                                                      "owner-cleanup-digest"} else None)
         api = APIClient(config["base_url"], token, captain_id=captain_id, captain_session=captain_session).call
         handlers = {
-            "wake": lambda: {**shift.wake(api, charter, args.captain, config=config),
-                             "maintenance": maintenance_status(config),
-                             **_close_finished_writers(api, config, charter, args.captain)},
+            "wake": lambda: _wake_command(api, config, charter, args.captain),
             "ack-reinforcement": lambda: api(f"/v1/captains/{_q(args.captain)}/reinforcement",
                                             method="PUT", body={"interval": args.interval}),
             "start": lambda: shift.start(api, charter, args.session_ref, args.parent,
@@ -836,7 +842,7 @@ def run_shift(args):
             "review-flag": lambda: review_flag(api, args.item, args.execution, args.kind, args.outcome,
                                                captain_id=args.captain),
             "handoff": lambda: {**shift.handoff(api, charter, args.captain, args.note,
-                _shift_command(config, args.config, home)), "maintenance": maintenance_status(config)},
+                _shift_command(config, args.config, home), config=config), "maintenance": maintenance_status(config)},
             "cleanup-handoff": lambda: cleanup_handoff(api, args.captain),
             "retire-reconciler": lambda: api(f"/v1/reconcilers/{_q(args.runner_id)}", method="DELETE"),
             "retire-captain": lambda: api(f"/v1/captains/{_q(args.stale)}/retire", body=_retire_captain_body(args)),

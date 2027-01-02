@@ -1001,6 +1001,7 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
             captain = self.api("/v1/captains", body={"session_ref": reference,
                                "charter_revision": self.charter["revision"], "parent_id": parent})["id"]
             route = f"/v1/captains/{captain}"
+            shift.heartbeat(self.api, self.charter, parent, state="ending")
             item = self.item()
             self.api(f"/v1/items/{item['id']}/executions/{item['execution']['id']}/writer",
                      body={"expected_version": item["execution"]["version"],
@@ -1061,12 +1062,13 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
             "session_id": child_session, "outcome": "archived", "reason": "Not a handoff waiver",
             "reported_by": "creator"}, method="PUT")[0], 409)
 
-    def test_handoff_marks_ending_and_names_a_findable_successor(self):
+    def test_handoff_stays_on_shift_and_names_a_findable_successor(self):
         captain = shift.start(self.api, self.charter, "chat-1", config=self.config)["captain"]["id"]
         launched = shift.launch(self.api, self.config, self.charter, captain, self.item()["id"])
         handoff = shift.handoff(self.api, self.charter, captain, "Item X waits on review", "phx-test shift")
         self.assertEqual((handoff["captain"]["state"], handoff["captain"]["handoff_note"]),
-                         ("ending", "Item X waits on review"))
+                         ("active", "Item X waits on review"))
+        self.assertEqual(handoff["successor"]["status"], "none")
         self.assertEqual([intent["writer_id"] for intent in handoff["open_intents"]], [launched["writer"]["id"]])
         self.assertEqual((handoff["session_name"], handoff["successors"]), (f"phx captain {captain[:8]}", []))
         self.assertIn(f"--parent {captain}", handoff["kickoff"])
@@ -1080,9 +1082,173 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
         successor = shift.start(self.api, self.charter, "chat-2", captain)["captain"]["id"]
         again = shift.handoff(self.api, self.charter, captain, "Item X waits on review", "phx-test shift")
         self.assertEqual([entry["id"] for entry in again["successors"]], [successor])
-        self.assertEqual(again["captain"]["ending_at"], handoff["captain"]["ending_at"])
+        self.assertEqual((again["captain"]["state"], again["successor"]["status"]), ("active", "registered"))
+
+    def rotating(self):
+        """A Captain that began its handoff and the successor that registered for it."""
+        captain = shift.start(self.api, self.charter, "chat-1", config=self.config)["captain"]["id"]
+        shift.handoff(self.api, self.charter, captain, "Rotating by age", "phx shift")
+        successor = shift.start(self.api, self.charter, "chat-2", captain, config=self.config)["captain"]["id"]
+        return captain, successor
+
+    def hand_off(self, captain):
+        result = shift.handoff(self.api, self.charter, captain, "Rotating by age", "phx shift")
+        return result["captain"]["state"], result["successor"]
+
+    def handoff_began(self, captain, minutes):
+        with closing(sqlite3.connect(self.database)) as db, db:
+            changed = db.execute("UPDATE request_receipts SET response_json=? WHERE scope='captain-handoff-start' "
+                                 "AND idempotency_key=?", (json.dumps(
+                                     (datetime.now(UTC) - timedelta(minutes=minutes)).isoformat()), captain))
+            self.assertEqual(changed.rowcount, 1)
+
+    def blocked_flags(self):
+        return [flag for flag in self.api("/v1/flags")["flags"] if flag["kind"] == "successor_blocked"]
+
+    def test_successor_takes_over_only_after_two_wakes(self):
+        item = self.item()["id"]
+        captain, successor = self.rotating()
+
+        def eligible():
+            return self.api(f"/v1/operator/items/{item}")["item"]["pickup"]["captain_ids"]
+
+        for wakes in (1, 2):
+            with self.subTest(wakes=wakes):
+                # One Captain coordinates at a time: only the predecessor gets work or is a routing destination.
+                self.assertEqual(eligible(), [captain])
+                self.assertEqual(self.api("/v1/captains/current")["captain"]["id"], captain)
+                with mock.patch("phalanx.issue_scout_client.scout") as scout:
+                    woken = shift.wake(self.api, self.charter, successor, config=self.config)
+                scout.assert_not_called()
+                self.assertEqual((woken["handoff_trial"]["predecessor_id"], woken["handoff_trial"]["wake_count"],
+                                  woken["next_wake"]["seconds"]), (captain, wakes, 300))
+                self.assertNotIn("status", woken)
+                with self.assertRaisesRegex(ValueError, "not eligible for pickup"):
+                    shift.launch(self.api, self.config, self.charter, successor, item)
+                if wakes == 1:
+                    self.assertEqual(self.hand_off(captain)[0], "active")
+        own = shift.wake(self.api, self.charter, captain, config=self.config)
+        self.assertEqual((own["successor"]["status"], own["next_wake"]["seconds"]), ("ready", 300))
+        state, checked = self.hand_off(captain)
+        self.assertEqual((state, checked["status"]), ("ending", "ready"))
+        self.assertEqual(eligible(), [successor])
+        self.assertEqual(self.api("/v1/captains/current")["captain"]["id"], successor)
+        self.assertNotIn("handoff_trial", shift.wake(self.api, self.charter, successor, config=self.config))
         with self.assertRaisesRegex(ValueError, "HTTP 409"):
             shift.heartbeat(self.api, self.charter, captain, state="active")
+        self.handoff_began(captain, 60)
+        self.assertEqual(self.blocked_flags(), [])
+
+    def test_server_refuses_a_trial_successors_launch_and_item_handoff(self):
+        captain, successor = self.rotating()
+        item = self.item()
+        body = {"expected_version": item["execution"]["version"], "captain_id": successor, "runtime": self.RUNTIME,
+                "nonce": "synthetic-trial-nonce-1", "token_digest": hashlib.sha256(b"trial").hexdigest()}
+        route = f"/v1/items/{item['id']}/executions/{item['execution']['id']}/writer"
+        status, refused = self.request(route, RUNNER, body)
+        self.assertEqual(status, 409, refused)
+        self.assertIn("on trial", refused["detail"])
+        status, refused = self.request("/v1/handoffs", OWNER, {
+            "destination_captain_id": successor, "item_ids": [item["id"]], "reason": "Owner choice"}, key="trial")
+        self.assertEqual(status, 409, refused)
+        # A lost predecessor ends the trial, so a good successor is never held back.
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute("UPDATE captains SET heartbeat_at='2000-01-01T00:00:00+00:00' WHERE id=?", (captain,))
+        self.assertEqual(self.request(route, RUNNER, body)[0], 200)
+
+    def test_blocked_successor_keeps_the_captain_on_and_tells_the_owner_once(self):
+        captain, successor = self.rotating()
+        unreachable = {"app_server": "unavailable", "blocker": "Codex app-server could not initialize."}
+        denied = "Missing write access: this session cannot write to the muster folder."
+        config = {**self.config, "runtime": "codex"}
+        with (mock.patch.object(shift.codex_threads, "readiness", return_value=unreachable),
+              mock.patch.object(shift, "write_access_blocker", return_value=denied)):
+            for _ in range(3):
+                shift.wake(self.api, self.charter, successor, config=config)
+        state, checked = self.hand_off(captain)
+        self.assertEqual((state, checked["status"]), ("active", "blocked"))
+        self.assertIn(denied, checked["blockers"][0])
+        self.assertIn("app-server could not initialize", checked["blockers"][0])
+        self.assertEqual(self.blocked_flags(), [])
+        self.handoff_began(captain, 31)
+        flag, = self.blocked_flags()
+        self.assertEqual((flag["captain_id"], flag["notify_owner"]), (captain, True))
+        for reason in ("Missing write access", "app-server could not initialize"):
+            self.assertIn(reason, flag["reason"])
+        # Rechecking keeps the same notice and the same successor, and gives Captains nothing to do about it.
+        again = shift.handoff(self.api, self.charter, captain, "Rotating by age", "phx shift")
+        self.assertEqual([row["id"] for row in again["successors"]], [successor])
+        self.assertEqual([entry["first_seen"] for entry in self.blocked_flags()], [flag["first_seen"]])
+        self.assertEqual(shift.required_flag_actions([flag], [], captain), [])
+        # Once the owner fixes the access, the next wake is enough.
+        shift.wake(self.api, self.charter, successor, config=self.config)
+        self.assertEqual(self.blocked_flags(), [])
+        self.assertEqual(self.hand_off(captain)[0], "ending")
+
+    def test_stalled_first_wake_or_missing_successor_never_ends_the_shift(self):
+        captain, successor = self.rotating()
+        shift.wake(self.api, self.charter, successor, config=self.config)
+        self.handoff_began(captain, 31)
+        self.assertEqual(self.hand_off(captain)[0], "active")
+        self.assertIn("recorded 1 of 2 wakes", self.blocked_flags()[0]["reason"])
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute("UPDATE captains SET heartbeat_at='2000-01-01T00:00:00+00:00' WHERE id=?", (successor,))
+        self.assertIn("stopped reporting", self.blocked_flags()[0]["reason"])
+        shift.heartbeat(self.api, self.charter, successor, state="ended")
+        state, checked = self.hand_off(captain)
+        self.assertEqual((state, checked["status"]), ("active", "ended"))
+        self.assertIn("ended before taking over", self.blocked_flags()[0]["reason"])
+        # The owner starts one that works: it takes over although an earlier one failed.
+        replacement = shift.start(self.api, self.charter, "chat-3", captain, config=self.config)["captain"]["id"]
+        for _ in range(2):
+            shift.wake(self.api, self.charter, replacement, config=self.config)
+        self.assertEqual(self.blocked_flags(), [])
+        self.assertEqual(self.hand_off(captain)[0], "ending")
+
+    def test_lost_predecessor_neither_warns_about_nor_restrains_a_working_successor(self):
+        captain, successor = self.rotating()
+        self.handoff_began(captain, 31)
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute("UPDATE captains SET heartbeat_at='2000-01-01T00:00:00+00:00' WHERE id=?", (captain,))
+        for _ in range(2):
+            self.assertNotIn("handoff_trial", shift.wake(self.api, self.charter, successor, config=self.config))
+        self.assertEqual(self.hand_off(successor)[0], "active")
+        later = shift.start(self.api, self.charter, "chat-3", successor, config=self.config)["captain"]["id"]
+        for _ in range(2):
+            shift.wake(self.api, self.charter, later, config=self.config)
+        self.assertEqual(self.hand_off(successor)[0], "ending")
+        shift.heartbeat(self.api, self.charter, successor, state="ended")
+        self.assertEqual(self.blocked_flags(), [])
+        # A replacement for a lost Captain is never on trial, even if that Captain's session reports again.
+        lost = shift.start(self.api, self.charter, "chat-4", config=self.config)["captain"]["id"]
+        replacement = shift.start(self.api, self.charter, "chat-5", lost, config=self.config)["captain"]["id"]
+        self.assertNotIn("handoff_trial", shift.wake(self.api, self.charter, replacement, config=self.config))
+
+    def test_handoff_without_a_registered_successor_is_flagged_and_an_owner_stop_ends_at_once(self):
+        captain = shift.start(self.api, self.charter, "chat-1", config=self.config)["captain"]["id"]
+        self.hand_off(captain)
+        self.handoff_began(captain, 31)
+        self.assertIn("no successor has registered", self.blocked_flags()[0]["reason"])
+        stopped = shift.handoff(self.api, self.charter, captain, "Stop condition met: owner", "phx shift")
+        self.assertEqual(stopped["captain"]["state"], "ending")
+        self.assertEqual(self.blocked_flags(), [])
+
+    def test_write_access_is_checked_by_a_real_write(self):
+        root = Path(self.config["worktrees"]).parent
+        before = sorted(path.name for path in root.iterdir())
+        self.assertIsNone(shift.write_access_blocker(self.config["worktrees"]))
+        self.assertEqual(sorted(path.name for path in root.iterdir()), before)
+        denied = PermissionError(13, "Permission denied")
+        with mock.patch.object(shift.Path, "open", side_effect=denied):
+            blocker = shift.write_access_blocker(self.config["worktrees"])
+            self.assertRegex(blocker, "^Missing write access: .*Permission denied")
+            unreachable = {"app_server": "unavailable", "blocker": "app-server " + "x" * 600}
+            with mock.patch.object(shift.codex_threads, "readiness", return_value=unreachable):
+                both = shift.runtime_readiness({**self.config, "runtime": "codex"})
+            self.assertEqual(both["blockers"], [blocker, unreachable["blocker"]])
+            self.assertEqual(len(both["blocker"]), shift.BLOCKER_LIMIT)
+            self.assertEqual(shift.runtime_readiness({**self.config, "runtime": "copilot-app"})["blockers"], [blocker])
+            self.assertEqual(shift.runtime_readiness({**self.config, "workspace_read_only": True}), {})
 
     def test_current_captain_follows_successor_chain_not_parent_or_latest_registration(self):
         first = shift.start(self.api, self.charter, "first-chat")["captain"]["id"]
@@ -1108,7 +1274,7 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
         self.assertIsNone(self.api("/v1/captains/current")["captain"])
         self.assertIn("No live active Captain", self.api("/v1/captains/current")["reason"])
         first = shift.start(self.api, self.charter, "first-chat")["captain"]["id"]
-        second = shift.start(self.api, self.charter, "second-chat", first)["captain"]["id"]
+        second = shift.start(self.api, self.charter, "second-chat")["captain"]["id"]
         ambiguous = self.api("/v1/captains/current")
         self.assertIsNone(ambiguous["captain"])
         self.assertIn("2 live active Captains", ambiguous["reason"])
