@@ -241,15 +241,18 @@ version passed 40 consecutive repeats in the same diagnostic job.
 [a main run](https://github.com/caltseng/phalanx/actions/runs/53206806645/job/164766293525) with
 the upstream job retained and the report stored, as intended, but the audit still pending.
 
-The test's one-second pass gave every unit 150 ms of wall-clock time, including the healthy
-audit, and the slow runner took longer. A 200 ms stall added to the audit write reproduces the
-exact failure. Only the test is affected: an audit that times out keeps its cursor and the pass
-returns an error for retry, and hosted maintenance allows up to six seconds per unit. The report-load
-failure above also came from slow writes, but there a commit's outcome was unknown.
+The [runner artifact](https://github.com/caltseng/phalanx/actions/runs/53206806645)
+`go-tests-windows-latest` holds the assertion (`1 1 1 <nil>`). The test's one-second pass
+gave every unit 150 ms, including the healthy audit. The audit's own error was not logged, but a
+200 ms stall added to its write reproduces the exact failure. Only the test is affected: an
+audit that times out keeps its cursor and the pass returns an error for retry, and hosted
+maintenance allows about four seconds per unit. The report-load failure above also came from
+slow writes, but there a commit's outcome was unknown.
 
-The test now runs on a fake clock (`testing/synctest`) that advances only for the deliberate
-upstream stall, so disk speed cannot expire the other units. Its budgets and assertions are
-unchanged. It passes with the same 200 ms stall, and still fails if units lose their own deadline.
+Each unit now gets two seconds, because the soak above saw single commits exceed one. The
+stalled unit still waits out its whole budget, and the assertions are unchanged. A fake
+clock (`testing/synctest`) is not suitable here: SQLite's Windows retries for briefly locked
+files sleep through Go's clock, so they would be used up instantly.
 
 ## Phalanx stabilization register
 
