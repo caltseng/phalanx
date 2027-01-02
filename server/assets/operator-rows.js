@@ -388,7 +388,7 @@
         h("span", { class: "name" }, h("strong", { text: title })), h("span", { class: "reason", text: reason })), ...content);
   }
 
-  function captainRow(captain, titles, now) {
+  function captainRow(captain, titles, now, control) {
     const health = captain.live ? "run" : captain.stale ? "attn" : "muted";
     const word = captain.live ? "live" : captain.stale ? "stale" : label(captain.state);
     const focus = (captain.focus || []).map(id => titles.get(id) || short(id));
@@ -399,7 +399,7 @@
           runtimeIcon(captain.runtime), machineMarker(captain.machineName)),
         sessionNode(captain, { "aria-label": "Open Captain " + short(captain.id),
           "data-focus": "captain:" + captain.id }, h("strong", { text: "Captain " + short(captain.id) })),
-        h("span", { class: "faint", text: word })),
+        h("span", { class: "faint", text: word }), control),
       h("span", { class: "stat" }, h("span", { class: captain.live ? "beat" : "", "aria-hidden": "true", text: "♥" }),
         " heartbeat ", ago(captain.heartbeatAt, now)),
       h("span", { class: "stat", text: "wakes " + (captain.wakeCount ?? 0) }),

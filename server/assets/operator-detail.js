@@ -130,9 +130,9 @@
   const countNode = (value, suffix = "") =>
     exactNode(compactCount.format(BigInt(value)) + suffix, BigInt(value).toLocaleString() + suffix);
 
-  function costNode(amount) {
+  function costNode(amount, suffix = "") {
     const value = Number(amount);
-    return exactNode((value > 0 && value < .01 ? "<$0.01" : "$" + value.toFixed(2)) + " estimated cost", "$" + amount);
+    return exactNode((value > 0 && value < .01 ? "<$0.01" : "$" + value.toFixed(2)) + suffix, "$" + amount);
   }
 
   const joined = parts => parts.filter(Boolean).flatMap((part, index) => index ? [" · ", part] : [part]);
@@ -174,7 +174,7 @@
     if (!estimate) return null;
     const source = safeUrl(estimate.price_source, { httpsOnly: true });
     return h("p", { class: "faint" }, estimate.amount
-      ? "Estimated at published API token prices as of " + estimate.price_date + ". Not a bill. "
+      ? "Estimated at published API token prices as of " + estimate.price_date + ", without per-use tool fees. Not a bill. "
       : "No cost estimate: " + estimate.reason + ". ", source && h("a", { href: source, text: "Price source ↗" }));
   }
 
@@ -243,7 +243,7 @@
         if (!credits && !estimate) missing.push("credits");
       }
       const lead = joined([
-        estimate?.amount && costNode(estimate.amount),
+        estimate?.amount && costNode(estimate.amount, " estimated cost"),
         credits && h("span", {}, quantityDetails(credits),
           " · " + label(subtotal.credits_status || (subtotal.status === "observed" ? "final" : "provisional"))),
         total, models.join(", "), observed && observed + " observed"
@@ -300,7 +300,8 @@
     return box;
   }
 
-  function renderDetail(item, flags, now, { detail, versionMismatch, expandedAt, captains, recordReport, retryControl }) {
+  function renderDetail(item, flags, now, { detail, versionMismatch, expandedAt, captains, recordReport, retryControl,
+    handoffControl }) {
     const box = h("div", { class: "detail", id: "detail-" + item.id, role: "region", "aria-label": "Details: " + item.title });
     box.style.setProperty("--since", expandedAt - now + "ms");
     const data = detail?.data;
@@ -367,6 +368,9 @@
       ]],
       ["People", [
         ["Managing Captain", !item.closedAt && itemCaptain(item, captains, true)],
+        ["Handed off", item.handoff && h("span", {}, "by the owner to ", captainReference(item.handoff.captainId, captains),
+          " · ", ago(item.handoff.at, now))],
+        ["Takeover", !stale && handoffControl?.({ item })],
         ["Writer", writer && h("span", {},
           sessionNode(writer, { "aria-label": "Open writer session" }, writer.name || "session"),
           writer.state === "launching" ? h("span", { class: "faint", text: " · unverified" })

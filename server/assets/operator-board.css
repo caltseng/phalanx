@@ -431,8 +431,10 @@ body { margin: 0; }
 .fgroup > .rows.flags { margin: 0; border-width: 1px 0 0; border-radius: 0; }
 
 /* Each row is its own grid, so every metric needs a fixed width to line up, including in the Ended list. */
-.captains .line { grid-template-columns: 1rem minmax(17rem, 1.5fr) 11.5rem 6.5rem 8.5rem minmax(0, 4fr); }
+.captains .line { grid-template-columns: 1rem minmax(21rem, 1.5fr) 11.5rem 6.5rem 8.5rem minmax(0, 4fr); }
 .captains .stat { font-variant-numeric: tabular-nums; }
+/* The owner's Hand off button wraps below the name when the column is too narrow for both. */
+.captains .captain-name:has(button) { flex-wrap: wrap; row-gap: .15rem; }
 .captains .captain-name { display: flex; padding-block: .2rem; }
 @media (760px < width <= 1100px) {
   .captains .line { grid-template-columns: 1rem minmax(16.5rem, 1.5fr) 11.5rem 6.5rem 8.5rem minmax(0, 2fr); column-gap: .5rem; }
@@ -695,16 +697,16 @@ body { margin: 0; }
   #operator-report .report-heading button { width: 44px; height: 44px; }
 }
 
-#operator-create {
+#operator-create, #operator-handoff {
   box-sizing: border-box; width: min(42rem, calc(100vw - 1rem)); max-height: 90dvh; overflow-y: auto;
   margin: auto; padding: 1rem; color: var(--ink); background: var(--surface);
   border: 1px solid var(--line-strong); border-radius: 10px;
 }
-#operator-create::backdrop { background: #0008; }
+#operator-create::backdrop, #operator-handoff::backdrop { background: #0008; }
 .create-heading { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
 .create-heading h2 { margin: 0; font-size: 16px; }
-#operator-create fieldset { border: 0; padding: 0; margin: .75rem 0; min-width: 0; }
-#operator-create label { display: block; margin-top: .5rem; }
+#operator-create fieldset, #operator-handoff fieldset { border: 0; padding: 0; margin: .75rem 0; min-width: 0; }
+#operator-create label, #operator-handoff label { display: block; margin-top: .5rem; }
 #operator-create input, #operator-create select, #operator-create textarea {
   box-sizing: border-box; width: 100%; font: inherit; color: var(--ink); background: var(--raised);
   border: 1px solid var(--line-strong); border-radius: 6px; padding: .4rem .5rem;
@@ -713,8 +715,11 @@ body { margin: 0; }
 #operator-create .create-options { display: grid; grid-template-columns: 1fr 1fr; gap: 0 .75rem; }
 #operator-create-errors { color: var(--flag); white-space: pre-wrap; overflow-wrap: anywhere; }
 #operator-create [aria-invalid="true"] { border-color: var(--flag); }
+#operator-handoff select, #handoff-reason { width: 100%; box-sizing: border-box; }
+#handoff-items { max-height: 40vh; overflow: auto; }
+#operator-handoff button, #operator-handoff select, #handoff-reason,
 #operator-create button, #operator-create input, #operator-create select { min-height: 44px; }
-#operator-create :disabled { opacity: .65; cursor: default; }
+#operator-create :disabled, #operator-handoff :disabled { opacity: .65; cursor: default; }
 @media (max-width: 480px) {
   .bar { gap: 0; padding-bottom: 0; }
   .bar-meta { padding: 0 .45rem; }

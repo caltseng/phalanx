@@ -562,6 +562,9 @@ class UsageTest(SharedServerFixture, unittest.TestCase):
                 result = estimate([row, dict(row, **change)])
                 self.assertNotIn("amount", result)
                 self.assertIn(reason, result["reason"])
+        # A later message without a reasoning count does not block newer totals.
+        tokens = dict(tokens, reasoning=None)
+        self.assertEqual(estimate([row])["amount"], "21")
         estimate([dict(row, prompt="private")], code=422)
         estimate([dict(row, cache_write_1h=2_000_001)], code=422)
         estimate([row], code=422, subagents={"included": 1})

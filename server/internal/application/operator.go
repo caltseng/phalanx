@@ -336,6 +336,10 @@ func operatorSummary(row storage.OperatorRow, now time.Time, current operatorCon
 			dispatch = &slot
 		}
 	}
+	var handoff *handoffView
+	if record, exists := current.Pickup.Handoffs[row.ID]; exists {
+		handoff = record.view()
+	}
 	return OperatorSummary{
 		ID: row.ID, ItemID: row.ItemID, Version: row.Version, Title: title, Goal: row.Goal,
 		Priority: []string{"low", "normal", "urgent"}[priority], Label: row.Label, Target: state.Target,
@@ -349,7 +353,7 @@ func operatorSummary(row storage.OperatorRow, now time.Time, current operatorCon
 		RetryAtMS: row.RetryAt, ReadySince: readySince, StageOwner: row.StageOwner, WaitSince: waitSince, WaitAgeSeconds: waitAge,
 		PrimaryPRURL: state.PrimaryPR, PR: operatorPull(row), DuplicateCount: row.DuplicateCount, ClosedAt: closed,
 		Outcome: outcomeValue, Cancellation: cancelled, Output: output, OutputRevision: revision, ResolvedFlakyFlag: resolvedFlakyFlag,
-		Delivery: delivery, Deployment: deployment, Writer: writer, Soak: activeQuarantine(state),
+		Delivery: delivery, Deployment: deployment, Writer: writer, Handoff: handoff, Soak: activeQuarantine(state),
 	}, nil
 }
 

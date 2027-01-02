@@ -224,7 +224,7 @@
       ["Main session", compact(4326555) + " of total"], ["Subagents", compact(90456) + " of total"]]) {
       assert(rows[name] === text, name + " is readable: " + rows[name]);
     }
-    assert(block.textContent.includes("Estimated at published API token prices as of 2027-01-01. Not a bill.") &&
+    assert(block.textContent.includes("Estimated at published API token prices as of 2027-01-01, without per-use tool fees. Not a bill.") &&
       block.querySelector('a[href^="https://platform.claude.com/"]') &&
       block.textContent.includes("Partial coverage: 1 subagent transcript is missing or unreadable") &&
       !block.textContent.includes("Not reported"), "The estimate names its basis and partial coverage" + at);

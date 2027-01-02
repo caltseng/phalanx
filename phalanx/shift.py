@@ -235,6 +235,8 @@ def _summary(item):
                                                                "nonce", "created_at", "confirmed_at", "abandoned_at",
                                                                "last_progress_at", "progress_note",
                                                                "building_blocked")},
+        # Present only on an owner handoff: the server-verified record of who takes this item over.
+        **({"handoff": item["handoff"]} if item.get("handoff") else {}),
     }
 
 
@@ -288,6 +290,8 @@ def status(api, charter, captain_id=None, captain=None, *, issue_scout=None):
                                                                item["execution_id"]))
                               if item["pickup"] and item["pickup"]["eligible"]
                               and (not captain_id or captain_id in item["pickup"]["captain_ids"])],
+        "owner_handoffs": [item["item_id"] for item in summaries
+                           if captain_id and item.get("handoff", {}).get("destination_captain_id") == captain_id],
         "active_writers": capacity["active_writers"],
         "max_writers": capacity["max_writers"],
         "building_writers": capacity["building_writers"],

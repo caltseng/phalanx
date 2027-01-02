@@ -48,6 +48,16 @@ func (tx *Tx) OpenWriterRecord(executionID string) (*storage.WriterRecord, error
 	return &row, err
 }
 
+// LatestWriterRecord returns the execution's newest writer, open or ended.
+func (tx *Tx) LatestWriterRecord(executionID string) (*storage.WriterRecord, error) {
+	row, err := scanWriter(tx.conn.QueryRowContext(tx.ctx, "SELECT "+writerColumns+
+		" FROM writers WHERE execution_id=? ORDER BY ended_at IS NULL DESC,created_at DESC,id DESC LIMIT 1", executionID))
+	if err == storage.ErrNotFound {
+		return nil, nil
+	}
+	return &row, err
+}
+
 func (tx *Tx) InsertWriter(w storage.WriterRecord) error {
 	_, err := tx.conn.ExecContext(tx.ctx, `INSERT INTO writers
 		(id,execution_id,item_id,captain_id,runtime,nonce,token_digest,replaced_id,state,created_at,building,building_requested_at)

@@ -149,9 +149,9 @@ Full-width desktop Captain and work rows stay on one line. Stable colored helmet
 identify Captains across active and completed work and link only eligible recorded
 chats. Each open Captain reserves a distinct helmet color until it ends, saved per browser
 so reloads, tabs and views agree; ended Captains use a color derived from their ID. The short
-ID stays visible or appears on hover and focus. Copilot app, Codex and Claude Code runtimes show their vendors' unmodified app icons
-(sources and terms in `server/assets/runtime-icons/SOURCES.md`), other tooling a
-generic named glyph. Work rows reserve fixed icon slots before the title so the
+ID stays visible or appears on hover and focus. Copilot app and Codex runtimes show their vendors' unmodified app icons and
+Claude Code shows the Claude symbol on white (sources and terms in
+`server/assets/runtime-icons/SOURCES.md`), other tooling a generic named glyph. Work rows reserve fixed icon slots before the title so the
 helmet and tool icon align even when titles truncate. Captain rows alone show reported machine markers,
 with a separate icon/machine legend. Missing historical machine identity is omitted,
 never guessed.

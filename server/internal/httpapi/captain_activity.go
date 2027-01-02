@@ -13,7 +13,7 @@ func (h *Handler) captainActivityResponse(w http.ResponseWriter, r *http.Request
 	id := r.Header.Get("X-Phalanx-Captain-ID")
 	session := r.Header.Get("X-Phalanx-Captain-Session")
 	switch q.route.name {
-	case "captainHeartbeat", "captainRegister", "captainRemove", "captainTransfer":
+	case "captainHeartbeat", "captainRegister", "captainRemove":
 		return w
 	}
 	if id == "" && session == "" && !q.bodyPresent {
