@@ -1,8 +1,9 @@
 """Close the Claude Code sessions of completed writers, and never anything else.
 
 A terminal writer's window gets the same close request as its close button, a background writer is
-ended with `claude stop`, and a desktop app session is left open because archiving may remove its
-worktree. Transcripts and worktrees are kept. Any mismatch or unknown leaves the session open.
+ended with `claude stop`, and a desktop app session is listed for the Captain, because only a session
+in the app can call its archive tool. This module never removes transcripts or worktrees. Any
+mismatch or unknown leaves the session open.
 """
 
 from datetime import UTC, datetime
@@ -27,10 +28,6 @@ IDLE_SECONDS = 120
 # A wake must stay short, so later sessions wait for the next one.
 PASS_SECONDS = 40
 EXIT_SECONDS = 15
-# The server doesn't flag receipts with this prefix: the limit is known and needs no action.
-APP_KEPT = "Desktop app session kept open: "
-APP_REASON = (APP_KEPT + "archiving may remove its worktree. Its work is saved; "
-              "see docs/claude-code.md#archive before archiving it yourself.")
 _LIST_WINDOWS = (
     "$ErrorActionPreference='Stop'; [Console]::OutputEncoding=[Text.Encoding]::UTF8; "
     "ConvertTo-Json -Compress @(Get-CimInstance Win32_Process | ForEach-Object "
@@ -181,7 +178,11 @@ def _wait_until_closed(session_id):
 
 
 def _close(api, config, charter, row, by, running, now):
-    """Close one ended writer's session and return its receipt reason; raise KeepOpen otherwise."""
+    """Close one ended writer's session; raise KeepOpen if it must stay open.
+
+    Returns (receipt reason, None), or (None, what the Captain needs to find and archive it) for a
+    desktop app session. Both are None when the archive is already recorded.
+    """
     session_id = row["session_id"]
     current = archive_status(api, session_id)
     writers = current["writers"]
@@ -193,22 +194,28 @@ def _close(api, config, charter, row, by, running, now):
         raise KeepOpen("Its execution did not complete, or the item was run again")
     session = _transcript(session_id)
     in_app = any(record.get("entrypoint") == "claude-desktop" for record in session["records"])
-    entry = None if in_app else _idle_client(session_id, running, now)
+    entry = _idle_client(session_id, running, now)
     kind = entry and (entry.get("kind"), entry.get("entrypoint"))
-    if kind not in (None, ("interactive", "cli"), ("bg", "cli")):
+    if in_app:
+        if entry and entry.get("entrypoint") != "claude-desktop":
+            raise KeepOpen("The desktop app's session is also open outside the app")
+    elif kind not in (None, ("interactive", "cli"), ("bg", "cli")):
         raise KeepOpen("The session was not started in a terminal or as a background session")
     checked = archive_check(api, config, charter, session_id, by, owner_review=True)
     if checked.get("outcome") == "archived":
-        return None
+        return None, None
     if not checked["can_archive"]:
         raise KeepOpen(checked["reason"], record=True)
     if in_app:
-        raise KeepOpen(APP_REASON, record=True)
+        # The app can remove the session's folder, so it must be the one that was just checked.
+        if not claude_code._same_path(session["cwd"], checked.get("worktree")):
+            raise KeepOpen("The desktop app session did not run in its item's worktree")
+        return None, {"worktree": session["cwd"], "app_session_id": (entry or {}).get("hostSessionId")}
     # The checks above take time, so confirm that nothing started meanwhile.
     running = processes()
     fresh = _idle_client(session_id, running, now)
     if entry is None and fresh is None:
-        return "The Claude Code session had already ended; its transcript and worktree are kept"
+        return "The Claude Code session had already ended; its transcript and worktree are kept", None
     if entry is None or fresh is None or (fresh["pid"], fresh["statusUpdatedAt"]) != (entry["pid"], entry["statusUpdatedAt"]):
         raise KeepOpen("The session changed during its checks")
     if kind[0] == "bg":
@@ -216,7 +223,7 @@ def _close(api, config, charter, row, by, running, now):
     else:
         _close_terminal(session_id, entry["pid"], running)
     _wait_until_closed(session_id)
-    return "Closed the finished Claude Code session; its transcript and worktree are kept"
+    return "Closed the finished Claude Code session; its transcript and worktree are kept", None
 
 
 def _ended_writers(api, captain_id):
@@ -235,11 +242,12 @@ def _ended_writers(api, captain_id):
 
 
 def close_finished(api, config, charter, captain_id):
-    """Close every eligible writer session. Returns what was closed and why others stay open."""
+    """Close every eligible writer session.
+
+    Returns what was closed, the desktop app sessions the Captain must archive, and why others stay open.
+    """
     by, rows = _ended_writers(api, captain_id)
-    # A known app session needs no further check.
-    rows = [row for row in rows if not (row["archive_reason"] or "").startswith(APP_KEPT)]
-    result = {"closed": [], "kept_open": []}
+    result = {"closed": [], "to_archive": [], "kept_open": []}
     if not rows:
         return result
     running, deadline = processes(), monotonic() + PASS_SECONDS
@@ -249,7 +257,10 @@ def close_finished(api, config, charter, captain_id):
             break
         session_id = row["session_id"]
         try:
-            reason = _close(api, config, charter, row, by, running, datetime.now(UTC))
+            reason, app = _close(api, config, charter, row, by, running, datetime.now(UTC))
+            if app:
+                # No receipt yet: the Captain records what its own archive call did.
+                result["to_archive"].append({"session_id": session_id, "item_id": row["item_id"], **app})
             if reason:
                 archive_result(api, session_id, "archived", reason, by)
                 result["closed"].append({"session_id": session_id, "item_id": row["item_id"], "reason": reason})

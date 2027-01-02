@@ -51,12 +51,34 @@ This exception does not cover failed, cancelled, abandoned or replaced writers, 
 or other runtimes; their native end/stop rules still apply.
 It changes no execution state, writer release, authorization, preservation or refusal guard.
 
-**Claude Code completed writers:** each `phx shift wake` closes them and records the receipts, so
-don't stop, close or archive them yourself. Cleanup-only wakes run
-`phx shift claude-close --captain <retiring ID>` instead. Follow
+**Claude Code completed writers:** each `phx shift wake` closes terminal and background writers and
+records the receipts, so don't stop or close them yourself. It lists finished desktop app writers in
+`finished_writers.to_archive` for you to archive as below. Cleanup-only wakes run
+`phx shift claude-close --captain <retiring ID>` instead, with the same result. Follow
 [Close finished writers](../../docs/claude-code.md#close-finished-writers) for `kept_open` reasons.
 The command covers only writers whose exact execution is `completed`; other sessions still follow
 the rules here. Never use `claude rm`, end the process yourself or close a window it refused.
+
+**Claude desktop app writers:** archive each `to_archive` session on the wake that lists it. The
+owner's [standing decision](../../docs/decisions/2027-01-02-close-finished-writers.md) is the
+agreement the app's tool asks for, for listed sessions only, so don't ask again. The list includes
+your ended Claude Code predecessors' writers. A Captain without the app's session tools leaves the
+list for one that has them.
+
+1. Call `list_sessions` with `include_archived: true` and a `limit` above the number of rows it
+   returns. Match the row whose `cwd` is the listed `worktree` and, when `app_session_id` is given,
+   whose `sessionId` equals it. Several matches without an `app_session_id`: leave them all.
+2. Leave the session for a later wake, without a receipt, if it is pinned, running, `working` or
+   `needs_input`, or if another unarchived session has the same `cwd` or was `startedBy` it: the
+   app can archive those along with it.
+3. Otherwise call `archive_session` once with that `sessionId`. When the app confirms, record
+   `phx shift archive-result --session <listed session_id> --by <your native session ID>
+   --outcome archived --reason "<app's confirmation>"`. If the app refuses, record
+   `--outcome refused` with its exact text and never retry; the list then omits it. If the outcome
+   is unclear, read the row again before recording.
+4. If the matching row is already archived, or the complete list has no match, don't call
+   `archive_session`. Run `phx shift archive-check --session <listed session_id>
+   --by <your native session ID> --native-archived "<what list_sessions showed>"`.
 
 1. Verify the session's state and workspace scope, then immediately run
    `phx shift archive-check --session <ID> --by <your native session ID>`.
@@ -78,8 +100,7 @@ the rules here. Never use `claude rm`, end the process yourself or close a windo
    Git timeouts twice with backoff before recording a blocker; other failures aren't retried.
 2. If true and still eligible, call the runtime archive-session tool once. If the native
    operation also removes the direct Git worktree and cannot be scoped to the session alone,
-   skip it and record that capability gap ([Claude desktop app](../../docs/claude-code.md#archive);
-   the close command records it for completed writers).
+   skip it and record that capability gap. Listed Claude desktop app writers follow the steps above.
    Verify the returned session and outcome. On a missing
    or uncertain receipt, inspect the exact native session and reconcile with
    `phx shift archive-status --session <ID> --by <your native session ID>` before any retry;

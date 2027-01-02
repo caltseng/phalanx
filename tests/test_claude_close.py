@@ -75,7 +75,7 @@ class ClaudeCloseTest(ShiftRepositoryFixture, SharedServerFixture, unittest.Test
     def assert_kept(self, reason, *, running=None, recorded=False):
         result, close = self.sweep_with(running)
         close.assert_not_called()
-        self.assertEqual(result["closed"], [])
+        self.assertEqual((result["closed"], result["to_archive"]), ([], []))
         kept, = result["kept_open"]
         self.assertRegex(kept["reason"], reason)
         self.assertEqual(self.record() is not None, recorded, self.record())
@@ -105,7 +105,7 @@ class ClaudeCloseTest(ShiftRepositoryFixture, SharedServerFixture, unittest.Test
         self.assertEqual(self.record()["outcome"], "archived")
         self.assertTrue(self.transcript.exists())
         self.assertTrue(self.worktree.is_dir())
-        self.assertEqual(self.sweep(), {"closed": [], "kept_open": []})
+        self.assertEqual(self.sweep(), {"closed": [], "to_archive": [], "kept_open": []})
 
     @unittest.skipUnless(os.name == "nt", "Windows consoles")
     def test_console_with_another_program_is_never_closed(self):
@@ -267,7 +267,7 @@ class ClaudeCloseTest(ShiftRepositoryFixture, SharedServerFixture, unittest.Test
         for running in ({}, {1: (0, "init")}):  # A killed client leaves its record behind.
             result, close = self.sweep_with(running)
             close.assert_not_called()
-        self.assertEqual(result, {"closed": [], "kept_open": []})
+        self.assertEqual(result, {"closed": [], "to_archive": [], "kept_open": []})
         self.assertIn("already ended", self.record()["reason"])
 
     def test_background_writer_is_stopped_and_never_removed(self):
@@ -285,18 +285,92 @@ class ClaudeCloseTest(ShiftRepositoryFixture, SharedServerFixture, unittest.Test
         self.assertEqual(len(result["closed"]), 1, result)
         self.assertEqual(log.read_text(), f"stop {SESSION[:8]}\n")
 
-    def test_app_session_stays_open_and_is_shown_once_without_a_flag(self):
+    def app_writer(self, **client):
         self.finished(entrypoint="claude-desktop")
-        self.client(entrypoint="claude-desktop")
+        return self.client(entrypoint="claude-desktop", hostSessionId="local_app", **client)
+
+    def archive_flags(self):
+        return [flag for flag in self.api("/v1/flags")["flags"] if flag.get("session_id") == SESSION]
+
+    def assert_listed(self, app_session_id="local_app", **options):
+        """Listing neither closes the session nor records a receipt, so it repeats until the Captain acts."""
+        before = self.record()
+        for _ in range(2):
+            result, close = self.sweep_with(**options)
+            close.assert_not_called()
+            self.assertEqual(result, {"closed": [], "kept_open": [], "to_archive": [{
+                "session_id": SESSION, "item_id": self.item_id, "worktree": str(self.worktree.resolve()),
+                "app_session_id": app_session_id}]})
+        self.assertEqual(self.record(), before)
+
+    def test_finished_app_session_is_listed_until_its_archive_is_recorded(self):
+        client = self.app_writer()
+        self.assert_listed()
+        self.assertEqual(self.archive_flags(), [])
+        client.unlink()  # The app stops idle clients, so then only the folder identifies the session.
+        self.assert_listed(None, running={1: (0, "init")})
+        shift_archive.archive_result(self.api, SESSION, "archived", "archive_session confirmed it", "creator")
+        self.assertEqual(self.sweep_with()[0], {"closed": [], "to_archive": [], "kept_open": []})
+        self.assertEqual(self.archive_flags(), [])
+
+    def test_app_session_already_archived_or_missing_is_reconciled_without_a_flag(self):
+        self.app_writer().unlink()
+        self.assert_listed(None, running={1: (0, "init")})
+        shift_archive.archive_check(self.api, self.config, self.charter, SESSION, "creator",
+                                    native_archived="No open app session has this folder")
+        self.assertEqual(self.record()["outcome"], "archived")
+        self.assertEqual(self.sweep_with()[0], {"closed": [], "to_archive": [], "kept_open": []})
+        self.assertEqual(self.archive_flags(), [])
+
+    def test_refused_app_archive_is_recorded_and_never_listed_again(self):
+        self.app_writer()
+        self.assert_listed()
+        shift_archive.archive_result(self.api, SESSION, "refused", "The owner declined", "creator")
+        self.assertEqual(self.sweep_with()[0], {"closed": [], "to_archive": [], "kept_open": []})
+        self.assertEqual(self.record()["outcome"], "refused")
+        self.assertIn("The owner declined", self.archive_flags()[0]["reason"])
+
+    def test_app_session_in_doubt_is_held(self):
+        self.app_writer()
+        app = {"entrypoint": "claude-desktop", "hostSessionId": "local_app"}
+        for changes, reason in (({"status": "busy"}, "busy, not idle"), ({"status": "waiting"}, "waiting, not idle"),
+                                ({"statusUpdatedAt": time.time() * 1000}, "last two minutes"),
+                                ({"entrypoint": "cli"}, "outside the app")):
+            with self.subTest(reason=reason):
+                self.client(**{**app, **changes})
+                self.assert_kept(reason)
+        self.client(**app)
+        with mock.patch.object(claude_code, "_same_path", return_value=False):
+            self.assert_kept("did not run in its item's worktree")
         (self.worktree / "unsaved.txt").write_text("work\n", encoding="utf-8")
         self.assert_kept("local changes", recorded=True)
-        self.assertTrue([flag for flag in self.api("/v1/flags")["flags"] if flag.get("session_id") == SESSION])
+        self.assertTrue(self.archive_flags())
         (self.worktree / "unsaved.txt").unlink()
-        self.assert_kept("^Desktop app session kept open: ", recorded=True)
-        self.assertEqual([flag for flag in self.api("/v1/flags")["flags"] if flag.get("session_id") == SESSION], [])
-        result, close = self.sweep_with()
-        close.assert_not_called()
-        self.assertEqual(result, {"closed": [], "kept_open": []})
+        self.assert_listed()
+
+    def test_unfinished_app_session_is_held(self):
+        self.app_writer()
+        real = self.api
+
+        def failed(route, **options):
+            response = real(route, **options)
+            if route == f"/v1/items/{self.item_id}":
+                response["execution"]["state"]["status"] = "failed"
+            return response
+
+        with mock.patch.object(self, "api", failed):
+            self.assert_kept("did not complete")
+
+    def test_successor_lists_its_ended_claude_predecessors_app_writers(self):
+        self.app_writer()
+        shift.heartbeat(self.api, self.charter, self.captain, state="ended")
+        # A cleanup-only wake of the ended Captain runs the same pass.
+        self.assert_listed()
+        self.captain = shift.start(self.api, self.charter, "successor", self.captain,
+                                   config=self.config)["captain"]["id"]
+        self.assertEqual(self.sweep_with()[0]["to_archive"], [])
+        with mock.patch.dict(claude_close.PREFIX, {claude_code.RUNTIME: "creator"}):
+            self.assert_listed()
 
     def test_successor_closes_its_ended_claude_predecessors_writers(self):
         self.finished()
@@ -306,7 +380,7 @@ class ClaudeCloseTest(ShiftRepositoryFixture, SharedServerFixture, unittest.Test
         self.captain = shift.start(self.api, self.charter, "successor", predecessor, config=self.config)["captain"]["id"]
         result, _ = self.sweep_with()
         # This predecessor is not a Claude Code Captain, so its sessions are left to their own runtime.
-        self.assertEqual(result, {"closed": [], "kept_open": []})
+        self.assertEqual(result, {"closed": [], "to_archive": [], "kept_open": []})
         with mock.patch.dict(claude_close.PREFIX, {claude_code.RUNTIME: "creator"}):
             result, close = self.sweep_with()
         close.assert_called_once()

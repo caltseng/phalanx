@@ -318,7 +318,8 @@ def _check_preservation(api, config, current, session_id, item_id, worktree, no_
             verify_registered_origin(Path(worktree), repository_remotes(api).values())
         _archive_preservation(Path(worktree), fallback, completed=completed, workspace=workspace, read_only=read_only)
     return {"can_archive": True, "session_id": session_id,
-            "reason": "Commits are preserved on origin and worktree is clean" if worktree else "No worktree to remove"}
+            "reason": "Commits are preserved on origin and worktree is clean" if worktree else "No worktree to remove",
+            **({"worktree": str(worktree)} if worktree else {})}
 
 
 def owner_cleanup_digest(api, config, charter, reported_by, inventory, *, previous_revision=None):

@@ -143,7 +143,7 @@ the terminal fallback and a terminal-to-app Captain handoff.
 | `app-or-terminal` starts the terminal writer after a refusal | Not run |
 | Captain and writer exchange a message | Not run |
 | Terminal Captain hands over with a live writer | Not run |
-| Archiving a session at a disposable Git worktree that the app didn't create keeps the worktree and its ignored files | [Not run](#closing-finished-writers-2027-01-02) |
+| Archiving a session at a disposable Git worktree that the app didn't create keeps the worktree and its ignored files | [Kept in the minutes after archiving](#archiving-finished-app-writers-2027-01-02); later cleanup not checked |
 
 ## Closing finished writers (2027-01-02)
 
@@ -156,13 +156,32 @@ Run on Windows with Claude Code 2.1.356 and Windows Terminal, in disposable work
 | Inspecting a Claude session in the desktop app's own terminal pane | Refused: not a recognized terminal window |
 | Listing the consoles of a window with a split tab and a second tab that was never shown | All three were found; the close check refuses that window |
 | `claude stop` on an idle background session, whose command line named its full session ID | Process and client record gone; conversation, transcript and worktree kept. A second stop also succeeded |
-| Archiving a desktop app session at a disposable worktree | **Not run.** The app refused to start a session in another folder from a turn its user didn't begin |
+| Archiving a desktop app session at a disposable worktree | Not run in this pilot; [finished writers were archived](#archiving-finished-app-writers-2027-01-02) later that day |
+
+**Not run:** closing a real session on macOS or Linux, and a complete Phalanx writer closed by a live
+Captain's wake.
+
+## Archiving finished app writers (2027-01-02)
 
 The app's archive tool says that it cleans up the session's worktree by default and can delete ignored
-files for good, so app sessions stay open. To settle it, the owner asks an app session to start one
-in a disposable worktree with `use_worktree` false, archives it, and checks the folder and an ignored
-file. **Also not run:** closing a real session on macOS or Linux, and a complete Phalanx writer
-closed by a live Captain's wake.
+files for good. Whether that applies to a worktree the app didn't create was unknown, so Phalanx first
+left app sessions open. The owner then asked for finished sessions to be cleaned up.
+
+At about 12:24Z on Windows, an app Captain ran `shift archive-check` for 16 finished writers in
+worktrees that Phalanx had prepared. All passed. It called `archive_session` on each and recorded
+`archived`.
+
+| Checked afterward | Result |
+| --- | --- |
+| The app's own session list | All 16 are marked archived and no longer running |
+| Worktrees, about 9 minutes later | All 16 are on disk with no tracked file missing |
+| Ignored files, at the same time | Four still hold some: 1,551, 1,136, 1 and 1 files. They weren't counted before archiving, so a partial loss would not show |
+| A delayed cleanup by the app, hours or days later | **Not checked** |
+| The wake listing sessions and a Captain archiving from that list | **Not run live**; synthetic tests only |
+| macOS and Linux | **Not run** |
+
+So app writers are now archived after the preservation check, and losing ignored files stays a
+[known limit](../claude-code.md#archive).
 
 ## Unattended writers without a window (2027-01-02)
 
