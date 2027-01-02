@@ -140,6 +140,35 @@ the scout does not import non-owner comments as requirements.
 
 Repeating an unchanged manual import returns the original item. With the default issue key, an edited issue, a changed target, or a different snapshot already imported by the scout returns HTTP 409 with the existing item ID. Inspect that item; use `--key NEW-KEY` only if you intend to create a second import. Imports over the goal length limit fail without creating work; file a scoped summary with `intake` instead.
 
+### Issues existing items cover or mention
+
+Scout links an issue to an existing item, instead of importing it, only on a deliberate link:
+
+- the item's `source_issue` is that issue, as `phx ingest-issue` and Scout record it; or
+- one of the item's context links is exactly `Covers https://github.com/owner/repo/issues/7`.
+  Use one entry per issue. The same words in a goal don't count, because goals can hold
+  imported issue text.
+
+Add the link at intake, or while the item is queued
+(`phx edit <item> --add-context "Covers <issue URL>"`), before Scout first sees the issue.
+
+An issue URL in an item's context links, or in its goal when no context link names an issue,
+is only a mention if the item has no `source_issue`. The issue then waits in **Needs you**,
+naming the item: approve to import it as separate work, or decline if the item covers it.
+Decline also settles issues covered by running or closed items, which can't be edited. An item
+filed for a different source issue never holds back the issues it cites.
+
+**Review earlier imports.** Older servers counted a mention as coverage.
+`GET /v1/issue-scout/imports` (any board reader) lists, without changing anything,
+imported issues whose linked item has a different `source_issue` or none. `assessment` is:
+
+- `looks_skipped`: the item only seems to cite the issue, so it was probably never worked on.
+- `unclear`: the issue is the item's only issue link; read the item.
+- `covered`: the item was imported under the issue's own key, or has a `Covers` link.
+
+Nothing is imported again automatically. For an issue the Captain decides was wrongly skipped,
+run [`phx ingest-issue`](#import-a-github-issue). The original link stays listed.
+
 ### Source issue closure
 
 Manual imports and the issue scout store `source_issue: {"repository": "owner/repo", "number": 42}`.
