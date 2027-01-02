@@ -783,6 +783,25 @@ func TestPostgresFlagHistoryParity(t *testing.T) {
 			if len(rows) != 1 || string(rows[0].ObservationJSON) != fmt.Sprintf(deploy, "deployed") {
 				t.Fatalf("scoped projection chose the wrong latest deployment: %+v", rows)
 			}
+			check, branch := "deploy", "main"
+			for cutoff, want := range map[string][]string{
+				closeTime.Add(-time.Hour).Format(time.RFC3339): {"success", "pending", "failed"},
+				// Only a recorded failure stays a candidate past the window.
+				closeTime.Add(time.Hour).Format(time.RFC3339): {"failed"},
+			} {
+				page, err := tx.OperatorClosedPage(nil, nil, 10, storage.OperatorFilter{
+					ClosedAfter: &cutoff, DeploymentCheck: &check, DeploymentBranch: &branch})
+				if err != nil {
+					return err
+				}
+				ids := []string{}
+				for _, row := range page {
+					ids = append(ids, row.ID)
+				}
+				if !reflect.DeepEqual(ids, want) {
+					t.Fatalf("%T deployment candidates after %s = %v, want %v", store, cutoff, ids, want)
+				}
+			}
 			return nil
 		}); err != nil {
 			t.Fatal(err)

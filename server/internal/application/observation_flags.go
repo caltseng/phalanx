@@ -53,18 +53,23 @@ func deploymentFlags(row storage.ObservationProjection, observation projectedObs
 			timestamp(deadline), subject, true)}, nil
 	}
 	recovery := "Check the post-merge workflow on GitHub and rerun or repair it; reconciliation refreshes this flag"
+	reason := deployment.CheckName + " on merge commit " + deployment.Commit + ": " + deployment.State
 	if deployment.State == "deployed" {
 		recovery = "Informational: GitHub reported a successful deployment check"
+		if deployment.RecoveredBy != nil {
+			reason = deployment.CheckName + " failed on merge commit " + deployment.Commit +
+				" and passed on later commit " + *deployment.RecoveredBy
+		}
 	}
-	if expired {
-		recovery = "The owner checks the failed deployment on GitHub; automatic deployment polling has ended"
+	if deployment.State == "failed" {
+		recovery = "Rerun the post-merge check on GitHub, or land a fix or revert; " +
+			"a pass on this commit or a later base-branch commit clears this flag"
 	}
 	kind := "deployment_" + deployment.State
 	if deployment.State == "deployed" {
 		kind = "deployed"
 	}
-	return []FlagView{serverFlag(kind, deployment.CheckName+" on merge commit "+deployment.Commit+": "+deployment.State,
-		recovery, row.ObservedAt, subject, false)}, nil
+	return []FlagView{serverFlag(kind, reason, recovery, row.ObservedAt, subject, false)}, nil
 }
 
 func firstLine(value string) string {
