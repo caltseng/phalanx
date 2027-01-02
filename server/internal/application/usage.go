@@ -112,6 +112,10 @@ func usageCountersDecreased(previous, current contract.UsageSnapshot) (bool, err
 			continue
 		}
 		value := next[name]
+		// Reasoning is an optional part of output; one message without it must not block newer totals.
+		if value == nil && name == "reasoning" && current.Runtime == claudeCodeRuntime {
+			continue
+		}
 		if value == nil && nativeCopilotUsage(current) && name != "input" && name != "output" &&
 			(!wasComplete || current.Cutoff.After(previous.Cutoff.Time)) {
 			value = after.Subtotal

@@ -12,7 +12,10 @@ import (
 	"github.com/caltseng/phalanx/server/internal/storage"
 )
 
-const mergeOutsideCheckInTarget = "merge_outside_check_in_target"
+const (
+	mergeOutsideCheckInTarget  = "merge_outside_check_in_target"
+	mergeAfterExecutionStopped = "merge_after_execution_stopped"
+)
 
 type observedPullPayload struct {
 	*contract.ObservedPull
@@ -176,8 +179,8 @@ func (a *App) recordObservation(tx storage.Tx, itemID, executionID string, reque
 				closedAt = closedAt.Truncate(time.Second)
 			}
 			if request.PR.MergedAt == nil || !request.PR.MergedAt.Before(closedAt) {
-				if _, err := tx.RaiseFlag(storage.FlagRecord{
-					Kind: "merge_after_execution_stopped", ItemID: itemID, ExecutionID: executionID,
+				if err := raiseMergeFlag(tx, storage.FlagRecord{
+					Kind: mergeAfterExecutionStopped, ItemID: itemID, ExecutionID: executionID,
 					Reason:    fmt.Sprintf("%s was found merged after execution for %s was %s", url, itemID, state.Status),
 					Recovery:  "Review the merged PR and decide how to handle the stopped work; the execution was not changed",
 					FirstSeen: stamp, UpdatedAt: stamp,
@@ -195,7 +198,7 @@ func (a *App) recordObservation(tx storage.Tx, itemID, executionID string, reque
 			}
 		}
 		if outsideTarget && !covered {
-			if _, err := tx.RaiseFlag(storage.FlagRecord{
+			if err := raiseMergeFlag(tx, storage.FlagRecord{
 				Kind: mergeOutsideCheckInTarget, ItemID: itemID, ExecutionID: executionID,
 				Reason:    fmt.Sprintf("%s was observed merged at head %s; the execution target at reconciliation was %s", url, head, state.Target),
 				Recovery:  "Verify the owner authorized the merge; this observation does not establish who merged the PR",

@@ -816,12 +816,12 @@ def next_wake(api, charter, captain, now=None, *, items=None, flags=None):
         signals.append("pickup candidates")
     if any(item["status"] == "waiting_for_input" and item["wait_age_seconds"] is not None
            and item["wait_age_seconds"] < elapsed for item in items):
-        signals.append("new owner questions")
+        signals.append("new questions")
     if any(item["status"] == "waiting_for_input" and item["wait_age_seconds"] is not None
            and item["wait_age_seconds"] >= QUESTION_ESCALATION_SECONDS
            and item["wait_age_seconds"] - elapsed < QUESTION_ESCALATION_SECONDS
            for item in items):
-        signals.append("owner question escalation due")
+        signals.append("question escalation due")
     if any(_since(flag["first_seen"], now) < elapsed for flag in flags):
         signals.append("new flags")
     if signals:

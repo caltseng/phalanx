@@ -361,7 +361,7 @@ func operatorCaptainlessPickup(tx storage.Tx, now time.Time, current pickupConte
 		}
 		ready := timestamp(time.UnixMilli(*row.ReadySince).UTC())
 		page.Flags = append(page.Flags, serverFlag("pickup_blocked", *decision.Reason, decision.Trigger,
-			ready, contract.FlagKey{ItemID: row.ItemID, ExecutionID: row.ID}, true))
+			ready, contract.FlagKey{ItemID: row.ItemID, ExecutionID: row.ID}, false))
 		last = []any{row.CreatedAt, row.ID}
 		return true, nil
 	}
@@ -455,6 +455,9 @@ func (a *App) operatorOverview(ctx context.Context, request contract.OperatorQue
 				name = "running"
 			case "waiting_for_input":
 				name = "needs_you"
+				if row.WaitTrigger == captainReply {
+					name = "waiting_on_checks"
+				}
 			case "waiting_for_external":
 				name = "waiting_on_checks"
 				if row.FinalizationStalled {

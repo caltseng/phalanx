@@ -14,6 +14,8 @@ SQLITE_SCHEMA = SQLITE + "schema.sql"
 _SQLITE_ADDITIVE_RELEASES = {
     30: "73427f26f47cb62b63bbce001bdf1cb3e5115567",
     31: "baaca245ef4337dcb2150e46f6e2553f49ed772d",
+    32: "bca80e35dfbabe23791ae86f8b4956ec23c13f25",
+    33: "007aba4b4eb365c08be78b5b6826071990326616",
 }
 
 # 2026-12-15 rollout bridge: remove once the serving and eligible rollback

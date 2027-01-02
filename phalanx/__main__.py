@@ -150,6 +150,12 @@ def build_parser():
     delivered.add_argument("--version", type=int, help="pin to this inspected execution version")
     delivered.add_argument("--repair", action="store_true",
                            help="repair a cancelled execution whose merge is verified")
+    review = commands.add_parser(
+        "review-flag", help="record the outcome of reviewing a past merge flag; removes the open flag and keeps the record")
+    review.add_argument("item_id")
+    review.add_argument("execution_id")
+    review.add_argument("--kind", required=True, help="the flag's kind, for example merge_outside_check_in_target")
+    review.add_argument("--outcome", required=True, help="what you verified and concluded")
     dispatch = commands.add_parser("dispatch", help="show or change dispatch pauses")
     dispatch_actions = dispatch.add_subparsers(dest="dispatch_action", required=True)
     dispatch_actions.add_parser("status", help="show capacity, global and scoped pauses, and provider quota")
@@ -193,8 +199,8 @@ def _run_onboard(args):
     return {**result, "registries": check_registries()}
 
 
-OWNER_COMMANDS = ("register", "intake", "ingest-issue", "inbox", "reply", "cancel", "rerun", "record-delivery", "inspect",
-                  "edit", "dispatch", "merge", "handoff")
+OWNER_COMMANDS = ("register", "intake", "ingest-issue", "inbox", "reply", "cancel", "rerun", "record-delivery", "review-flag",
+                  "inspect", "edit", "dispatch", "merge", "handoff")
 
 
 def _dispatch(api, args):
@@ -292,6 +298,9 @@ def _run_owner(args):
         from .external_delivery import record_external_delivery
         return record_external_delivery(api, args.item_id, args.pr, args.reason, base_branch=args.base,
                                         execution_id=args.execution, version=args.version, repair=args.repair)
+    if args.command == "review-flag":
+        from .flag_actions import review_flag
+        return review_flag(api, args.item_id, args.execution_id, args.kind, args.outcome)
     if args.command == "edit":
         return edit_item(api, item, args)
     if args.command == "rerun":

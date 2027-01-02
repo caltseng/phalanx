@@ -54,6 +54,14 @@ func (tx *Tx) IndependentReviewRequired(executionID string) (bool, error) {
 	return required, err
 }
 
+// MergeFlagReviewed reports whether someone already recorded the outcome of reviewing this merge flag.
+func (tx *Tx) MergeFlagReviewed(executionID, kind string) (bool, error) {
+	var reviewed bool
+	err := tx.conn.QueryRowContext(tx.ctx, `SELECT EXISTS (SELECT 1 FROM transition_history WHERE execution_id=?
+		AND event=`+tx.text("merge_flag_reviewed")+` AND `+tx.json("details_json", "kind")+`=?)`, executionID, kind).Scan(&reviewed)
+	return reviewed, err
+}
+
 func (tx *Tx) exactHeadReviews() string {
 	return ` FROM transition_history WHERE execution_id=? AND event=` + tx.text("independent_review") +
 		` AND ` + tx.json("details_json", "pr_url") + `=? AND ` + tx.json("details_json", "head") + `=?`

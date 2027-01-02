@@ -67,10 +67,9 @@ animates only on hover or keyboard focus, never idle, and reduced motion keeps i
 
 Running work uses an inline three-spears glyph whose spears alone bob in a staggered loop.
 Captain references use a Roman side-profile helmet. Queued uses an outlined shield;
-waiting adds two bars. Flags use a red pennant, solid for owner notification, outlined
-otherwise. Capacity stays neutral; deployment success is green. Unmerged ready/draft
-uses a teal handoff arrow, verified merges/reports a green check, human attention amber,
-failure red and cancellation muted. Color tokens live in
+waiting adds two bars. Capacity stays neutral. Unmerged ready/draft
+uses a teal handoff arrow, verified merges/reports a green check, work that needs the
+owner amber, and failure and cancellation muted. Color tokens live in
 `server/assets/operator-board.css`; browser fixtures verify icon/text contrast,
 glyph geometry, handoff/success distinction and reduced motion.
 
@@ -107,19 +106,31 @@ this browser's storage, or [Google sign-in](docs/google-sign-in.md) when configu
 Remember a token only on a trusted device; anyone with access to that browser profile
 can read it.
 
-Sections are Needs you, Flags, Captains, Active, Queued and waiting, Awaiting merge,
+Sections are Needs you, Captains, Active, Queued and waiting, Awaiting merge,
 and Recently closed.
 Each heading describes its page count; empty sections do not claim the whole queue empty.
 The top bar retains rows when reads fail and shows Live/Partial/Stale/Disconnected with
 age of oldest displayed read. Live requires every enabled initial read to succeed.
 
-Needs you contains questions, failures and owner-notify flags, including those without
-visible items. Collapsed work rows show the title and an action such as **Review and reply**.
-Work rows and issue approvals come before operational disclosures. The section heading counts
-visible work rows and issue approvals. Operational disclosures show their own counts.
+**Needs you is the only attention area.** It lists what the owner alone can settle, and each
+entry says what to do:
+
+- questions a writer asked, shown as **Answer:** and the question;
+- final reports that Phalanx repeatedly could not store;
+- issue approvals;
+- PRs that need [permission for the host to merge them](docs/sandboxed-publication.md), shown as **Allow host merge**;
+- problems a Captain escalated with [`phx shift escalate`](docs/direct-sessions.md#escalate-to-the-owner);
+- **No Captain is running**, because nobody else then handles open work or known problems. Sessions left open never count.
+
+Everything else belongs to a Captain, a writer, a retry or a CI rerun. The board gives it no
+color, badge, icon or count: a row says in neutral text what is happening, and the item's
+Diagnostics list any known problem. Captains still receive every flag through `/v1/flags` and
+their wake output. Questions Phalanx raises itself, such as a PR closed without merging, wait
+on a Captain. The section and the top bar count the same entries; the top bar also covers
+other pages. If the problem list fails to load, the section says so.
 Question expansion shows prompt/options/default and the exact reply command.
 If the expanded detail read fails, disagrees with the displayed list row, or falls behind
-a newer version already seen in either list, the freshness chip and panel flag the stale
+a newer version already seen in either list, the freshness chip and panel mark the stale
 details and hide the reply command. Paging away from a newer row won't restore an old
 reply command. The expanded panel takes shared facts from the list even when the version
 hasn't changed, and retains the work brief from the detail read.
@@ -127,20 +138,15 @@ On the current item page, a newer version or a replacement execution also invali
 cached actions while the timeline loads.
 Collapsed rows continue to use list data. D2 proposes forms.
 
-When no live active Captain has pickup authority, one expandable
-entry shows the server's exact count and loads paginated links only when expanded,
-including work beyond the current item page. The server-derived no-live-Captain
-alert and its recovery guidance appear in the same disclosure. Separately stored
-alerts and items with other owner-notify reasons still have their own entries,
-and affected queued work remains in Queued and waiting.
-Flag rows lead with the work title, repository and linked PR, then a plain sentence, who
-acts next and the oldest first-seen age in one unit. `/v1/flags` names flagged executions
-in `subjects`, so off-page work keeps its title. Flags on one PR or item share a row;
-flags without work share one when they say the same thing. Rows needing the owner come
-first and are highlighted, then Captain, writer and informational rows; past 20 they fold.
+When no Captain is live, one expandable entry asks the owner to start or resume one and counts
+the items and problems waiting, and lists any recorded steps to reopen a Captain. It loads paginated links only when expanded, including work
+beyond the current item page. Affected work stays in Queued and waiting.
+Escalated problems about work outside the page lead with the work title, repository and
+linked PR, then the problem, the owner's action and the first-seen age. `/v1/flags` names that
+work in `subjects`. Problems on one PR or item share a row; past 20 rows they fold.
 Collapsed rows wrap rather than clip and omit hashes, IDs and raw timestamps. Expanding one
-shows the recorded evidence, recovery, IDs and timestamp with copy buttons. Flag names and
-default actors live in `operator-format.js`; work rows carry the same names as chips.
+shows the recorded evidence, action, IDs and timestamp with copy buttons. Problem names live
+in `operator-format.js`.
 
 Captain liveness comes from the server, never browser inference. Live Captains precede
 stale ones; ended Captains sit in a collapsed disclosure. Show heartbeat, wakes and
@@ -180,9 +186,8 @@ execution that never started. Consecutive supersessions with the same reason sha
 collapsed disclosure within the current page; genuine delivery shortfalls still show
 the wanted target. Historical reasons that explicitly identify replacement items are
 resolved when displayed without rewriting the cancellation history. Ambiguous
-abbreviations and dependency references are not displayed as replacements. Backlog,
-overdue-dispatch and pickup-blocked warnings come from server flags with their reason
-and recovery; dependencies and pause are not missed launches. Dependency waits read
+abbreviations and dependency references are not displayed as replacements.
+Dependencies and pause are not missed launches. Dependency waits read
 `Waiting for <prerequisite title> to merge` (or the required milestone), with each title
 linked to its item page on desktop. On narrow screens, open the row for the full list of links.
 The reason tooltip and item details keep the item IDs and
@@ -203,7 +208,7 @@ inserts the row without changing filters, pager or scroll.
 
 ### Row anatomy
 
-Open columns: accessible status glyph, short server-derived title/flags, repository,
+Open columns: accessible status glyph, short server-derived title, repository,
 stage/time, primary PR/report, writer state and reason/next action. Writer states include
 busy, idle, unconfirmed launch, stopped/error and no writer. Narrow rows wrap title/
 age, metadata, then reason. Queue and wait summaries stay on one line and truncate as needed;
@@ -241,8 +246,8 @@ null if unknown. Open age still uses the per-execution `active_started_at`.
 Keep one row expanded in place across refreshes. Show complete goal, acceptance criteria
 and supporting context (**None provided** when absent). Copying a selection within the goal
 box pastes only the selected goal text. Render text safely; only accepted
-HTTP(S) URLs link. Facts cover lifecycle, timing, wait/resume, writer/session, output,
-observed usage with explicit unknown gaps, flags, questions, prerequisites, stage path
+HTTP(S) URLs link. Facts cover lifecycle, timing, wait/resume, writer/session, output, the post-merge check result,
+observed usage with explicit unknown gaps, escalated problems, questions, prerequisites, stage path
 and paginated event history.
 
 Captain/session links open only canonical runtime session URLs or safe HTTPS, never

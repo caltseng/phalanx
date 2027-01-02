@@ -128,7 +128,7 @@ func (a *App) apply(tx storage.Tx, itemID string, row storage.Execution, state S
 				if state.Stage == ReportReview {
 					resume = next
 				}
-				next, err = waiting(resume, WaitingForInput, &Wait{prompt, "owner reply"})
+				next, err = waiting(resume, WaitingForInput, &Wait{prompt, captainReply})
 				if err != nil {
 					return storage.Execution{}, err
 				}

@@ -169,14 +169,15 @@ Optional `post_merge_check` is the exact name of one check run that the target b
 produces: its required CI check (`Tests` for Phalanx) or a post-merge deployment job. A
 deployment job that waits for CI never starts when CI fails, so name the CI check to catch
 those failures. It observes the exact delivered **merge commit** for up to 24 hours,
-stopping on success. Latest runs derive pending/failed/deployed flags. A failure stays flagged,
+stopping on success. The result shows on the closed item; success and a check still running
+raise no flag. A failure stays flagged,
 past the window and through pending reruns, until that commit passes or a later commit on the
 mapped base branch that contains it does. Each pass searches the branch's 20 newest first-parent
 commits; recovery is recorded as `deployed` with the passing commit in `deployment.recovered_by`.
 To bound GitHub requests, each pass rechecks at most five recorded failures per repository,
 least recently checked first.
 Only failed and missing checks become Captain actions. After the window,
-success clears, failure stays and pending becomes owner-notifying `deployment_missing`.
+failure stays and a check still pending raises `deployment_missing`.
 Changing/removing configuration retires old signals without provider reads. These observations
 match delivered PR/head/merge commit and never change state, output or version. Closed
 executions never raise `observation_stale`. Check-in completes on merge without a deployment stage.
@@ -184,21 +185,46 @@ executions never raise `observation_stale`. Check-in completes on merge without 
 ## Deviation flags
 
 Flags carry identity, reason, first-seen time and recovery, clearing when their condition
-clears. Owner-needed flags notify; informational flags do not block work.
+clears. Every flag names something someone must do: successful, still-running and
+self-resolving conditions show on the item instead. Flags are work for Captains and writers;
+they reach the owner only as `no_live_captain`, as steps to reopen a stopped Captain session,
+as `host_merge_authorization`, which only the owner can grant, or when a Captain
+[escalates](#escalate-to-the-owner).
+
+`merge_outside_check_in_target`, `merge_after_execution_stopped`,
+`independent_review_gate_violation` and `independent_review_order_uncertain` describe a merge
+that already happened, so they stay open until a Captain or the owner
+[records the review outcome](work-items.md#review-a-flagged-merge).
 
 | Flag | Condition / recovery |
 | --- | --- |
 | `captain_stale`, `no_live_captain` | Captain liveness/recovery follows the [continuity rules](direct-path.md#captain-shifts-and-handoff); [retire](#retiring-stale-captain-registrations) verified-lost stale Captains. |
 | `captain_idle_with_work` | Runnable unassigned work for 60 minutes with admission available, dispatch on and no deliberate hold; launch or refresh a justified hold. Before then, `shift wake` lists `launch_stalls`: items eligible for free capacity at both the Captain's previous and current wakes and still unlaunched, aged from readiness or the end of a withdrawn reservation. A pause, hold, dependency, full capacity or other exclusion at either wake restarts the two-wake count; the worktree root's `.phalanx-launch-observation.json` records each Captain's last observation. |
-| `queue_backlogged` | Unassigned work waiting 30 minutes on Building/Total, PR-fix preference or pause; informational, including with a hold. |
-| `pickup_blocked` | Unassigned work waiting 30 minutes on scope/authority or checkout/trust; notify with the shared pickup reason/recovery, not a Captain-failure signal. |
+| `pickup_blocked` | Unassigned work waiting 30 minutes on scope/authority or checkout/trust; a Captain follows the shared pickup reason/recovery; it is not a Captain-failure signal. |
 | `launch_unconfirmed` | Unconfirmed for ten minutes; recover the same reservation by full nonce as above. |
 | `duplicate_writer` | Two sessions carry one item's ID/nonce; stop the unregistered one. |
-| `orphan_session` | Unregistered session or blocked/refused archival; creator preserves work, records outcome and escalates refusals once. A reported runtime-verified alias that uniquely matches a registration in the same provider scope counts as registered. |
+| `orphan_session` | Unregistered session or blocked/refused archival, except a predecessor verifiably retained for a live writer; the creator preserves work and records the outcome. A session left open blocks no work, so it stays in the API and Captain output and never reaches the dashboard's Needs you. A reported runtime-verified alias that uniquely matches a registration in the same provider scope counts as registered. |
 | `no_progress`, `worker_overdue` | No progress/stage advance for two hours while busy, or writer overdue after three hours; inspect before nudging/replacing. |
 | `writer_stopped` | Native stopped/error without result; resume the same session or safely replace. |
-| `head_drift`, `checks_failed`, `review_feedback`, `pr_closed` | Writer addresses fresh GitHub evidence. |
+| `deployment_failed`, `deployment_missing` | The [post-merge check](#github-reconciliation) failed, or is still pending 24 hours after check-in; rerun or repair it. |
+| `active_overdue` | Open for 90 minutes from the first attempt without a [recorded hold](writer-operations.md#holds-and-overdue-work); inspect delivery evidence and unblock it. |
+| `head_drift` | The PR head differs from the publication handoff or held candidate; publish, review the new head or re-record the hold. Other drift is recorded with the writer's next result. |
+| `checks_failed`, `review_feedback`, `pr_closed` | Writer addresses fresh GitHub evidence. |
 | `reconciler_stale`, `observation_stale` | Reconciler heartbeat/open-item observation older than 15 minutes; inspect pass errors and restore the exact owned service or escalate. |
+
+### Escalate to the owner
+
+Escalate only a problem that no Captain, writer, retry or rerun can settle, after recovery is
+exhausted. State the problem and exactly what the owner does; it then appears in the
+dashboard's **Needs you** and goes to `notify_command` once.
+
+```text
+phx shift escalate --captain <id> --item <item> --execution <execution> --reason "<problem and why recovery failed>" --action "<what the owner does>"
+phx shift escalate --captain <id> --item <item> --execution <execution> --clear
+```
+
+The escalation outlives the Captain's shift; each wake lists it until a
+Captain confirms the owner acted and clears it. Ask questions through the writer instead.
 
 ## Retiring stale Captain registrations
 
