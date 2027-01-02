@@ -704,14 +704,13 @@ class ClaudeCaptainSessionTest(ShiftFixture, unittest.TestCase):
         self.assertEqual(self.open(handoff=handoff)["status"], "registered")
         self.popen.assert_not_called()
 
-    def test_keeper_opens_a_terminal_for_the_app_only_with_the_fallback(self):
+    def test_keeper_opens_a_terminal_with_the_explicit_fallback(self):
         session_id, _ = self.started_captain()
         self.crash()
-        for mode, status in (("app", "not_started"), ("app-or-terminal", "resuming")):
-            self.config["claude_code_launch"] = mode
-            with self.later():
-                result = self.keep()
-            self.assertEqual((result["status"], result["session_id"]), (status, session_id))
+        self.config["claude_code_launch"] = "app-or-terminal"
+        with self.later():
+            result = self.keep()
+        self.assertEqual((result["status"], result["session_id"]), ("resuming", session_id))
         self.launched()
 
     def test_restart_of_an_abandoned_start_finds_a_captain_registered_by_hand(self):
@@ -772,6 +771,128 @@ class ClaudeCaptainSessionTest(ShiftFixture, unittest.TestCase):
         manual = command("--open-trust")
         self.assertEqual((manual["opened_trust_prompts"], len(manual["missing_trust"])), ([], 1))
         self.assertIn("run `claude`", manual["trust_next"])
+        self.popen.assert_not_called()
+
+
+
+class AppKeeperTest(unittest.TestCase):
+    def setUp(self):
+        home = TemporaryDirectory()
+        self.addCleanup(home.cleanup)
+        self.home = Path(home.name)
+        self.path = self.home / "captain.json"
+        self.cwd = self.home
+        self.config = {"claude_code_launch": "app"}
+        self.charter = {"revision": "current"}
+        self.rows, self.flags, self.sessions = [], {}, {}
+        self.client_status = ("unknown", None)
+        self.enterContext(mock.patch.object(claude_captain, "_session", side_effect=self.sessions.get))
+        self.enterContext(mock.patch.object(claude_captain, "_client", side_effect=lambda *_: self.client_status))
+        self.popen = self.enterContext(mock.patch.object(claude_code, "start"))
+
+    def api(self, route, body=None, *, method=None):
+        if route.startswith("/v1/captains?"):
+            return {"captains": [dict(row) for row in self.rows]}
+        if route == "/v1/flags" and method is None:
+            return {"flags": list(self.flags.values())}
+        if route == "/v1/flags" and method == "PUT":
+            self.flags[body["captain_id"]] = body
+            return body
+        if route == "/v1/flags/clear" and method == "POST":
+            return {"cleared": self.flags.pop(body["captain_id"], None) is not None}
+        self.fail(f"Unexpected keeper API call {method} {route}")
+
+    def keep(self, **options):
+        return claude_captain.open_captain(self.api, self.config, self.path, "phx-command", keeper=True, **options)
+
+    def later(self):
+        return mock.patch.object(claude_captain, "HANDOFF_SECONDS", 0)
+
+    def transcript(self, session_id):
+        self.sessions[session_id] = {"last_event_at": datetime.now(UTC).isoformat(), "cwd": str(self.cwd)}
+
+    def register(self, session_id):
+        row = {"id": "captain", "session_ref": f"claude-code://sessions/{session_id}", "state": "active",
+               "live": True, "successors": [], "heartbeat_at": datetime.now(UTC).isoformat()}
+        self.rows.append(row)
+        return row
+
+    def client(self):
+        self.client_status = ("running", {"pid": 4242, "start": "1"})
+
+    def crash(self):
+        self.client_status = ("stopped", None)
+
+    def started_captain(self):
+        self.transcript(OTHER)
+        row = self.register(OTHER)
+        self.client()
+        self.keep()
+        return OTHER, row
+
+    def test_app_keeper_posts_one_owner_notice_for_the_exact_stopped_session(self):
+        session_id, captain = self.started_captain()
+        self.crash()
+        self.config["claude_code_launch"] = "app"
+        with self.later(), mock.patch.object(self, "api", wraps=self.app_status(stale=True)) as api:
+            result = self.keep()
+            self.assertEqual(self.keep(), result)
+        self.assertEqual((result["status"], result["session_id"]), ("owner_action", session_id))
+        writes = [call.args[1] for call in api.call_args_list if call.kwargs.get("method") == "PUT"]
+        notice, = writes
+        self.assertTrue(notice["notify_owner"])
+        self.assertIn(session_id, notice["recovery"])
+        self.assertIn(captain["id"], notice["recovery"])
+        self.assertIn("CronList", notice["recovery"])
+        self.assertIn("writer bindings", notice["recovery"])
+        self.popen.assert_not_called()
+        # A heartbeat after reopening clears that notice without changing the registration.
+        self.keep()
+        self.assertFalse(any(flag["kind"] == notice["kind"] for flag in self.api("/v1/flags")["flags"]))
+
+    def app_status(self, *, stale=False, stop=False):
+        api = self.api
+
+        def observed(route, *args, **kwargs):
+            result = api(route, *args, **kwargs)
+            for row in result.get("captains", []):
+                row["live"] = not stale
+                if stop:
+                    row.update(state="ending", handoff_note="Stop condition met: owner stopped.",
+                               charter_revision=self.charter["revision"])
+            return result
+
+        return observed
+
+    def test_app_keeper_leaves_the_native_idle_check_and_message_to_the_app(self):
+        self.config["claude_code_launch"] = "app"
+        self.transcript(OTHER)
+        captain = self.register(OTHER)
+        self.client()
+        self.assertNotIn("wake_candidate", self.keep())  # Still live.
+        with mock.patch.object(self, "api", self.app_status(stale=True)):
+            self.assertNotIn("wake_candidate", self.keep())  # Still recording recent work.
+            with self.later():
+                result = self.keep()
+        self.assertEqual((result["captain_id"], result["session_id"]), (captain["id"], OTHER))
+        self.assertIn("already working", result["wake_candidate"]["message"])
+        self.assertFalse(any(flag["notify_owner"] for flag in self.api("/v1/flags")["flags"]))
+        self.popen.assert_not_called()
+
+    def test_app_keeper_leaves_stop_outage_and_pending_launch_alone(self):
+        _, captain = self.started_captain()
+        self.config["claude_code_launch"] = "app"
+        self.crash()
+        with self.later(), mock.patch.object(self, "api", self.app_status(stale=True, stop=True)):
+            self.assertNotIn("message", self.keep(charter_revision=self.charter["revision"]))
+        with mock.patch.object(self, "api", side_effect=APIError("unavailable")), self.assertRaises(APIError):
+            self.keep()
+        path = claude_captain._record_path(self.path)
+        path.write_text(json.dumps({"session_id": "aeeaada9-af8f-4999-98dc-51a02ea6d89b", "parent": captain["id"],
+                                    "app": True, "cwd": str(self.cwd)}), encoding="utf-8")
+        with self.later(), mock.patch.object(self, "api", self.app_status(stale=True)):
+            self.assertEqual(self.keep()["status"], "pending")
+        self.assertFalse(any(flag["notify_owner"] for flag in self.api("/v1/flags")["flags"]))
         self.popen.assert_not_called()
 
 
