@@ -38,6 +38,8 @@ type Tx interface {
 	CaptainHasOpenWriters(id string) (bool, error)
 	OpenCaptainWriters(id string) ([]OpenCaptainWriter, error)
 	TransferCaptainWriters(from, to string) error
+	AssignWriterCaptain(writerID, captainID string) error
+	OpenItemHandoffs() (map[string]string, error)
 	AbandonCaptainIntents(id, now string) error
 	EndCaptain(id, note, now string) error
 	InsertCaptainAction(id, executionID, captainID string, version int64, action, reason, now string) error
@@ -202,6 +204,7 @@ type Tx interface {
 	WriterIdentityExists(executionID, identity string) (bool, error)
 	WriterByNonce(nonce string) (*WriterRecord, error)
 	OpenWriterRecord(executionID string) (*WriterRecord, error)
+	LatestWriterRecord(executionID string) (*WriterRecord, error)
 	InsertWriter(w WriterRecord) error
 	RequestBuilding(writerID, now string) error
 	GrantBuilding(writerID string) error

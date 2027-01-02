@@ -66,6 +66,9 @@ const CaptainWakeWatermarkScope = "captain-wake-watermark"
 // CaptainWakeKey identifies the captain-wake receipt for one heartbeat.
 func CaptainWakeKey(id, heartbeatAt string) string { return id + "@" + heartbeatAt }
 
+// ItemHandoffScope receipts hold each execution's latest owner handoff, keyed by execution ID.
+const ItemHandoffScope = "item-handoff"
+
 type CaptainIntent struct {
 	WriterID    string `json:"writer_id"`
 	ItemID      string `json:"item_id"`
