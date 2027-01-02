@@ -1,8 +1,23 @@
 # Phalanx decisions
 
-One line per still-binding design call; the owner may override any Captain row. Superseded,
-item-specific and evidence rows are deleted, except numbered stubs that other documents cite.
-Numbers are never reused; history is in Git.
+Still-binding design calls; the owner may override any Captain decision. History is in Git.
+
+**To record a decision, add one file to [decisions/](decisions/)** so that PRs recording
+different decisions never conflict. Name it `YYYY-MM-DD-short-slug.md` and keep it under 100 words:
+
+```markdown
+# Short title
+
+The decision, with a link to the guide that holds the detail.
+
+Decided by: Owner, Captain or Writer (item id)
+```
+
+Cite it by linking to the file. When a decision is superseded, delete its file, or cut it to a
+pointer if other documents cite it.
+
+The numbered table below is closed: never add a row or reuse a number. Edit a row only when its
+decision changes. Delete superseded rows, except stubs that other documents cite.
 
 | # | Decision | Decided by |
 | --- | --- | --- |
@@ -64,7 +79,7 @@ Numbers are never reused; history is in Git.
 | 121 | The Captain wake automatically refreshes [managed checks environments](npm-provisioning.md#prepared-checks-refresh) from the base lockfile; writers keep working and rely on CI meanwhile | Captain; owner requested fewer blockers |
 | 122 | Captains answer routine questions at once and notify the owner on the first wake for decisions that need them; no per-batch item cap | Captain; owner requested fewer blockers |
 | 123 | Scribe shows each Captain's runtime and short hostname, and uses the open writer's recorded Captain binding for item attribution | Captain; owner requested multi-Captain visibility |
-| 124 | Publish [attributed usage](usage.md#completed-work-with-one-writer) for completed work with one exclusive writer session | Captain; Caleb requested per-session usage |
+| 124 | Publish [attributed usage](usage.md#closed-executions) for completed work with one exclusive writer session | Captain; Caleb requested per-session usage |
 | 125 | Design for forward progress; see [AGENTS.md](../AGENTS.md#design-priorities) | Caleb |
 | 126 | [Repository onboarding](install.md#onboard-a-repository-in-one-step) verifies GitHub.com's automatic head-branch deletion and reports how a repository admin can enable it if disabled. Registration alone does not check or change the setting. | Captain; Caleb asked to resolve stale merged branches |
 | 127 | Blocking owner questions go to [child sessions](../phalanx/prompts/captain.md#owner-decisions); the Captain keeps coordinating | Owner |

@@ -175,6 +175,10 @@ assets. CI covers Windows, Linux and macOS; Unix race checks and runtime-safety
 jobs feed the required `Tests` aggregate. A Windows environment without CGO and a
 C compiler cannot provide a local race-check result.
 
+[`openapi.json`](internal/httpapi/contract-docs/openapi.json) is indented with sorted keys so
+that unrelated API changes merge cleanly. After editing it, or resolving a conflict in it, run
+`go test ./internal/httpapi -run TestOpenAPIFormat -update` to restore that format.
+
 Package ownership is described in [architecture](../docs/architecture.md).
 Application/HTTP code uses only the typed storage contract, never SQL or driver
 errors. Keep provider calls and native-session work outside database transactions.
