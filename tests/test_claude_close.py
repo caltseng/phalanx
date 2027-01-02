@@ -348,6 +348,13 @@ class ClaudeCloseTest(ShiftRepositoryFixture, SharedServerFixture, unittest.Test
         (self.worktree / "unsaved.txt").unlink()
         self.assert_listed()
 
+    def test_app_session_whose_worktree_is_gone_is_held_without_a_flag(self):
+        self.app_writer().unlink()
+        moved = self.worktree.rename(self.worktree.with_name("moved"))
+        self.addCleanup(moved.rename, self.worktree)
+        self.assert_kept("worktree is absent", running={1: (0, "init")})
+        self.assertEqual(self.archive_flags(), [])
+
     def test_unfinished_app_session_is_held(self):
         self.app_writer()
         real = self.api

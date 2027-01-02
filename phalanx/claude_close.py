@@ -201,6 +201,10 @@ def _close(api, config, charter, row, by, running, now):
             raise KeepOpen("The desktop app's session is also open outside the app")
     elif kind not in (None, ("interactive", "cli"), ("bg", "cli")):
         raise KeepOpen("The session was not started in a terminal or as a background session")
+    if in_app and not (session["cwd"] and Path(session["cwd"]).is_dir()):
+        # The app may have removed it while archiving. The Captain can confirm that in the app, so don't flag it.
+        raise KeepOpen("The app may already have archived this desktop app session: "
+                       f"its worktree is absent: {session['cwd']}")
     checked = archive_check(api, config, charter, session_id, by, owner_review=True)
     if checked.get("outcome") == "archived":
         return None, None
