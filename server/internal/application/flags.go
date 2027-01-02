@@ -65,6 +65,9 @@ func storedFlag(row storage.FlagRecord) FlagView {
 // captain_id names the live Captain that last escalated it.
 const ownerAction = "owner_action"
 
+// writerStartupPrompt says that a writer's client waits for the owner before its first message.
+const writerStartupPrompt = "writer_startup_prompt"
+
 // openEscalation returns the execution's open escalation, whichever Captain raised it, after
 // verifying that a live Captain is acting.
 func (a *App) openEscalation(tx storage.Tx, key contract.FlagKey) (*storage.FlagRecord, error) {
@@ -689,9 +692,22 @@ func executionFlags(tx storage.Tx, now time.Time, executionID string, snapshot *
 	if err != nil {
 		return nil, err
 	}
+	writers, err := tx.FlagWriters(executionID)
+	if err != nil {
+		return nil, err
+	}
+	starting := map[string]bool{}
+	for _, writer := range writers {
+		if writer.ConfirmedAt == nil {
+			starting[writer.ExecutionID] = true
+		}
+	}
 	flags := []FlagView{}
 	coveredMerges := map[string]bool{}
 	for _, row := range stored {
+		if row.Kind == writerStartupPrompt && !starting[row.ExecutionID] {
+			continue // That writer started or ended, so nobody has to answer anything.
+		}
 		if row.ItemID != "" && row.ExecutionID != "" &&
 			(row.Kind == mergeOutsideCheckInTarget || row.Kind == independentReviewGateViolation) {
 			covered, known := coveredMerges[row.ExecutionID]
@@ -737,10 +753,6 @@ func executionFlags(tx storage.Tx, now time.Time, executionID string, snapshot *
 		if err := appendFlags(idleCaptainFlags(tx, now, current)); err != nil {
 			return nil, err
 		}
-	}
-	writers, err := tx.FlagWriters(executionID)
-	if err != nil {
-		return nil, err
 	}
 	if err := appendFlags(writerFlags(writers, now, current)); err != nil {
 		return nil, err

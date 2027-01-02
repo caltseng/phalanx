@@ -37,6 +37,7 @@
     review_feedback: ["PR has unresolved review feedback", "writer"],
     successor_blocked: ["A new Captain can't take over", "you"],
     unpublished_branch_merged: ["Branch merged without a pull request", "captain"],
+    writer_startup_prompt: ["Writer is waiting at a question in its window", "you"],
     writer_stopped: ["Writer stopped without a result", "captain"],
     wrong_base: ["PR targets the wrong branch", "writer"]
   };

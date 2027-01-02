@@ -8,6 +8,7 @@ from .api_client import quote_segment
 from .flaky import FLAG_PREFIX, quarantine_flags
 
 OWNER_ACTION = "owner_action"
+STARTUP_PROMPT = "writer_startup_prompt"
 _REMEDY = re.compile(r"\bflag-remedy:[0-9a-f]{24}\b")
 _CREATOR_REFUSAL = re.compile(
     r"only (?:the (?:native )?creator (?:can|may) archive|archive sessions (?:you|it) (?:created|currently coordinate))"
@@ -75,7 +76,7 @@ def required_flag_actions(flags, items, captain_id):
         if reference in linked or owner_cleanup_flag(flag):
             continue
         kind = flag["kind"]
-        if kind in {"host_merge_authorization", "successor_blocked"}:
+        if kind in {"host_merge_authorization", "successor_blocked", STARTUP_PROMPT}:
             continue  # Only the owner can act, and Needs you already asks once.
         if kind.startswith(FLAG_PREFIX):
             instruction = "Run `phx shift prompt flaky-tests`; file or verify one open quarantine item via `phx shift prompt intake`."

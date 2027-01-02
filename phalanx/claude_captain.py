@@ -221,7 +221,8 @@ def _open(config, config_path, record, text, *, resume):
     previous = path.read_bytes() if path.exists() else None
     kickoff.write_text(text, encoding="utf-8")
     write_json(path, {**record, "requested_at": datetime.now(UTC).isoformat()}, indent=2, newline=True)
-    argv = [*client, "--resume" if resume else "--session-id", session_id, _prompt(session_id, kickoff)]
+    argv = [*claude_code.without_browser([*client, "--resume" if resume else "--session-id", session_id]),
+            _prompt(session_id, kickoff)]
     try:
         started = claude_code.start(argv, cwd, config.get("claude_code_terminal"))
     except ShiftError:
