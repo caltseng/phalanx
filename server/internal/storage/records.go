@@ -217,6 +217,12 @@ type CancellationEvent struct {
 	Version                      int64
 }
 
+// FlagSubject names the work behind an execution's flags.
+type FlagSubject struct {
+	ExecutionID, RepositoryID string
+	Goal, DisplayTitle, PRURL *string
+}
+
 type OperatorItemTitle struct {
 	ItemID             string
 	Goal, DisplayTitle *string

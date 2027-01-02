@@ -790,16 +790,21 @@ func TestPostgresFlagHistoryParity(t *testing.T) {
 	}
 	for _, offset := range []time.Duration{-time.Microsecond, 0} {
 		now := closeTime.Add(24*time.Hour + offset)
-		read := func(store storage.Store) []application.FlagView {
+		read := func(store storage.Store) ([]application.FlagView, any) {
 			app := application.New(store)
 			app.Clock = func() time.Time { return now }
 			raw, err := app.Flags(ctx)
 			if err != nil {
 				t.Fatal(err)
 			}
-			return raw.(map[string]any)["flags"].([]application.FlagView)
+			body := raw.(map[string]any)
+			return body["flags"].([]application.FlagView), body["subjects"]
 		}
-		got, want := read(pg), read(local)
+		got, gotSubjects := read(pg)
+		want, wantSubjects := read(local)
+		if !reflect.DeepEqual(gotSubjects, wantSubjects) {
+			t.Fatalf("flag subjects at %v differ:\nPostgres: %+v\nSQLite: %+v", now, gotSubjects, wantSubjects)
+		}
 		if !reflect.DeepEqual(got, want) {
 			t.Fatalf("flags at %v differ:\nPostgres: %+v\nSQLite: %+v", now, got, want)
 		}

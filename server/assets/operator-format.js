@@ -2,9 +2,44 @@
   "use strict";
 
   const GLYPH = { attn: "!", ok: "✓", fail: "✕", muted: "–" };
-  const DISPLAY_LABEL = { checked_in: "Merged", no_change: "Verified no change", queue_backlogged: "Queue backlogged",
-    captain_idle_with_work: "Dispatch overdue",
-    idle_capacity_with_queued_work: "Idle capacity with queued work" };
+  const DISPLAY_LABEL = { checked_in: "Merged", no_change: "Verified no change", };
+  // Flag kind: [what happened, who acts next]. Recorded owner notices and recovery text can override the actor.
+  const FLAG_KINDS = {
+    active_overdue: ["Still running after 90 minutes", "captain"],
+    captain_idle_with_work: ["Ready for over an hour with no writer", "captain"],
+    captain_stale: ["Stopped sending heartbeats", "captain"],
+    checks_failed: ["Required PR checks failed", "writer"],
+    checks_refresh_failed: ["Prepared checks could not be refreshed", "captain"],
+    deployed: ["Deployed", "nobody"],
+    deployment_failed: ["Deployment failed", "captain"],
+    deployment_missing: ["Deployment did not finish within 24 hours", "you"],
+    deployment_pending: ["Deployment has not finished yet", "nobody"],
+    draft_required: ["PR is ready but should have stayed a draft", "writer"],
+    duplicate_writer: ["A second session is working on this item", "captain"],
+    flaky_test_suspected: ["Test looks flaky", "captain"],
+    head_drift: ["PR changed after its last recorded version", "writer"],
+    idle_capacity_with_queued_work: ["Still queued although writer slots are free", "captain"],
+    independent_review_gate_violation: ["Merged without a recorded independent review", "captain"],
+    independent_review_order_uncertain: ["Unclear whether the review came before the merge", "captain"],
+    launch_unconfirmed: ["Writer never confirmed that it started", "captain"],
+    merge_after_execution_stopped: ["Merged after the work was stopped", "captain"],
+    merge_conflict: ["PR conflicts with its base branch", "writer"],
+    merge_outside_check_in_target: ["Merged when it should have stopped at ready", "captain"],
+    no_live_captain: ["No Captain is running while work is open", "captain"],
+    no_progress: ["Writer has reported no progress for over two hours", "captain"],
+    observation_stale: ["GitHub status is out of date", "captain"],
+    orphan_session: ["Not registered to any writer or Captain", "captain"],
+    pickup_blocked: ["Ready to start, but no Captain can pick it up", "captain"],
+    pr_closed: ["PR was closed without merging", "captain"],
+    pre_pr_checks_failed: ["Local checks failed", "writer"],
+    quarantine_soak_overdue: ["Quarantined test has not finished its trial runs", "captain"],
+    queue_backlogged: ["Waiting longer than usual for a writer", "nobody"],
+    reconciler_stale: ["Stopped reporting to the server", "captain"],
+    review_feedback: ["PR has unresolved review feedback", "writer"],
+    unpublished_branch_merged: ["Branch merged without a pull request", "captain"],
+    writer_stopped: ["Writer stopped without a result", "captain"],
+    wrong_base: ["PR targets the wrong branch", "writer"]
+  };
   const RUNTIME_NAMES = new Map([
     ["codex", "Codex"], ["copilot-app", "GitHub Copilot app"],
     ["copilot-cli", "GitHub Copilot CLI"], ["claude-code", "Claude Code"]
@@ -34,6 +69,26 @@
   function label(value) {
     return DISPLAY_LABEL[value] || (value ? String(value).replaceAll("_", " ") : "unknown");
   }
+
+  // Some stored kinds end in a hash that separates otherwise identical flags.
+  const flagKind = flag => String(flag.kind || "").replace(/_[0-9a-f]{12,}$/, "");
+
+  function flagName(flag) {
+    const kind = flagKind(flag);
+    if (kind === "orphan_session" && flag.retained) return "Kept until its writer ends";
+    if (kind === "orphan_session" && /^Session \S+ archive /.test(flag.reason || "")) return "Could not be archived";
+    return FLAG_KINDS[kind]?.[0] || sentenceCase(label(kind));
+  }
+
+  function flagActor(flag) {
+    const recovery = flag.recovery || "";
+    if (flag.notifyOwner || /^(The owner|Operator)\b/.test(recovery)) return "you";
+    if (/^(Informational|Acknowledged)\b/.test(recovery)) return "nobody";
+    if (/^(The writer|Assessment\/action actor: Writer)\b/.test(recovery)) return "writer";
+    return FLAG_KINDS[flagKind(flag)]?.[1] || "captain";
+  }
+
+  const sentenceCase = text => text.charAt(0).toUpperCase() + text.slice(1);
 
   function short(value) {
     return value ? String(value).slice(0, 8) : "";
@@ -83,11 +138,19 @@
   function ago(value, now, attrs = {}) {
     const time = epoch(value);
     if (time == null) return h("span", { class: "faint", text: "—", ...attrs });
-    const text = relativeAge(time - now, "compact");
     const { "aria-label": context, ...rest } = attrs;
-    return h("time", { datetime: new Date(time).toISOString(), title: stamp(time), ...rest,
-      "data-age-context": context,
-      "aria-label": [context, text, stamp(time)].filter(Boolean).join(" · "), text });
+    const node = h("time", { datetime: new Date(time).toISOString(), title: stamp(time), ...rest,
+      "data-age-context": context });
+    updateAge(node, now);
+    return node;
+  }
+
+  function updateAge(node, now) {
+    const time = epoch(node.dateTime);
+    const text = relativeAge(time - now, node.dataset.age || "compact");
+    if (node.textContent === text) return;
+    node.textContent = text;
+    node.setAttribute("aria-label", [node.dataset.ageContext, text, node.title].filter(Boolean).join(" · "));
   }
 
   function sessionTarget(record) {
@@ -244,7 +307,8 @@
       title: "Machine: " + name, "aria-label": "Machine: " + name }, icon("machine", "16")));
   }
 
-  window.PhalanxOperatorFormat = { brand, label, short, firstLine, epoch, localTime, stamp, ago,
+  window.PhalanxOperatorFormat = { brand, label, short, firstLine, epoch, localTime, stamp, ago, updateAge,
+    flagKind, flagName, flagActor,
     closedTiming, sessionTarget, sessionNode, prNumber, outcomeKey, legacySupersedingItem, shortfall, tone,
     toolbarIcon, runtimeIcon, glyph, flagGlyph, captainEnvironment, captainHelmet, machineMarker };
 })();
