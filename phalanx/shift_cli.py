@@ -8,13 +8,14 @@ import os
 from pathlib import Path
 import re
 
-from . import claude_captain, claude_code, claude_readiness, codex_threads, host_merge, publication, quota as quota_source, shift
+from . import claude_captain, claude_close, claude_code, claude_readiness, codex_threads, host_merge, publication, quota as quota_source, shift
 from .api_client import APIClient, quote_segment as _q
 from .api_client import repository_remotes
 from .charter import ShiftError, delegated_intake, load_charter, load_config
 from .client_check import client_check, client_mismatch
 from .codex_rpc import endpoint as codex_endpoint
 from .file_lock import wait_file_lock
+from .flag_actions import escalate, review_flag
 from .json_utils import print_json
 from .maintenance import (
     DAILY_LIMIT, exact_reclaim, maintenance, maintenance_status, reconcile_maintenance,
@@ -155,6 +156,23 @@ def configure_shift_parser(shift):
     delivered.add_argument("--version", type=int, help="pin to this inspected execution version")
     delivered.add_argument("--repair", action="store_true",
                            help="repair a cancelled execution whose merge is verified")
+    escalated = actions.add_parser(
+        "escalate", parents=[shared],
+        help="put a problem only the owner can settle in their Needs you list, or --clear it")
+    escalated.add_argument("--captain", required=True)
+    escalated.add_argument("--item", required=True)
+    escalated.add_argument("--execution", required=True)
+    escalated.add_argument("--reason", help="what is wrong and why no Captain, writer or retry can fix it")
+    escalated.add_argument("--action", help="exactly what the owner needs to do")
+    escalated.add_argument("--clear", action="store_true")
+    review = actions.add_parser(
+        "review-flag", parents=[shared],
+        help="record the outcome of reviewing a past merge flag; removes the open flag and keeps the record")
+    review.add_argument("--captain", required=True)
+    review.add_argument("--item", required=True)
+    review.add_argument("--execution", required=True)
+    review.add_argument("--kind", required=True, help="the flag's kind, for example merge_outside_check_in_target")
+    review.add_argument("--outcome", required=True, help="what you verified and concluded")
     end = actions.add_parser("handoff", parents=[shared],
                              help="start ending this shift and get the successor's name and kickoff")
     end.add_argument("--captain", required=True)
@@ -316,6 +334,9 @@ def configure_shift_parser(shift):
                                          help="list Claude Code sessions recorded at item worktrees or --cwd")
     claude_sessions.add_argument("--cwd", type=Path, action="append",
                                  help="a working directory to inspect instead of every item worktree; repeat")
+    close = actions.add_parser("claude-close", parents=[shared],
+                               help="close this host's Claude Code sessions of completed writers; every wake does this too")
+    close.add_argument("--captain", required=True, help="a live or ended Captain; its ended predecessors are included")
     writer = actions.choices["writer"]
     writer.add_argument("--session-id", help="the launched native session's ID (confirms the launch)")
     writer.add_argument("--session-url")
@@ -614,6 +635,21 @@ def _start_background_writer(launch, plan, staged, requested):
                     f"`claude attach {background}` or from `claude agents`."}
 
 
+def _claude_close_command(api, config, charter, args):
+    _require_claude_code(config)
+    return claude_close.close_finished(api, config, charter, args.captain)
+
+
+def _close_finished_writers(api, config, charter, captain_id):
+    """Close completed Claude Code writers on a wake. A failure is shown without hiding the wake's status."""
+    if config.get("runtime") != claude_code.RUNTIME or config.get("workspace_read_only"):
+        return {}
+    try:
+        return {"finished_writers": claude_close.close_finished(api, config, charter, captain_id)}
+    except (ValueError, RuntimeError, OSError) as error:
+        return {"finished_writers": {"error": f"Finished writer sessions were not checked: {error}"}}
+
+
 def _claude_captain_config(args):
     """Create a missing Claude Code config from --from; an existing one is used unchanged."""
     if args.config is None or args.home is not None:
@@ -722,7 +758,7 @@ def run_shift(args):
     config = load_config(args.config, home=home)
     charter = load_charter(config)
     if config.get("workspace_read_only") and (
-            args.shift_command in {"codex-thread", "claude-writer", "maintenance", "maintenance-reconcile"}
+            args.shift_command in {"codex-thread", "claude-writer", "claude-close", "maintenance", "maintenance-reconcile"}
             or args.shift_command == "archive-check" and not (args.no_worktree or args.read_only or args.native_archived)
             or args.shift_command == "worktree-reclaim" and args.apply):
         raise ShiftError(f"{args.shift_command} requires an authorized writable workspace; "
@@ -775,7 +811,8 @@ def run_shift(args):
         api = APIClient(config["base_url"], token, captain_id=captain_id, captain_session=captain_session).call
         handlers = {
             "wake": lambda: {**shift.wake(api, charter, args.captain, config=config),
-                             "maintenance": maintenance_status(config)},
+                             "maintenance": maintenance_status(config),
+                             **_close_finished_writers(api, config, charter, args.captain)},
             "ack-reinforcement": lambda: api(f"/v1/captains/{_q(args.captain)}/reinforcement",
                                             method="PUT", body={"interval": args.interval}),
             "start": lambda: shift.start(api, charter, args.session_ref, args.parent,
@@ -788,6 +825,10 @@ def run_shift(args):
                 "captain_id": args.captain, "action": args.action, "reason": args.reason}),
             "hold": lambda: _hold_command(api, args),
             "record-delivery": lambda: _record_delivery_command(api, config, args),
+            "escalate": lambda: escalate(api, args.item, args.execution, reason=args.reason,
+                                         action=args.action, clear=args.clear),
+            "review-flag": lambda: review_flag(api, args.item, args.execution, args.kind, args.outcome,
+                                               captain_id=args.captain),
             "handoff": lambda: {**shift.handoff(api, charter, args.captain, args.note,
                 _shift_command(config, args.config, home)), "maintenance": maintenance_status(config)},
             "cleanup-handoff": lambda: cleanup_handoff(api, args.captain),
@@ -824,6 +865,7 @@ def run_shift(args):
             "codex-thread": lambda: _codex_thread_command(api, config, args),
             "claude-captain": lambda: _claude_captain_command(api, config, args, setup, charter),
             "claude-writer": lambda: _claude_writer_command(api, config, args),
+            "claude-close": lambda: _claude_close_command(api, config, charter, args),
             "withdraw": lambda: _withdraw_command(api, args),
             "publish": lambda: publication.publish(api, config, args.captain, args.item),
             "merge": lambda: host_merge.merge(api, config, args.captain, args.item),

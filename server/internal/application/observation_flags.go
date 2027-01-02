@@ -26,50 +26,32 @@ type projectedObservation struct {
 	Deployment   *contract.Deployment `json:"deployment"`
 }
 
-func deploymentFlags(row storage.ObservationProjection, observation projectedObservation, now *time.Time) ([]FlagView, error) {
-	result := []FlagView{}
+// deploymentFlags reports only post-merge results someone must act on. Successful and still-running
+// checks stay on the item's deployment record; a pending one is flagged once the deadline passes.
+func deploymentFlags(row storage.ObservationProjection, observation projectedObservation, now time.Time) ([]FlagView, error) {
 	deployment := observation.Deployment
-	if deployment == nil || deployment.State == "disabled" {
-		return result, nil
+	if deployment == nil {
+		return nil, nil
 	}
-	expired := false
-	var deadline time.Time
-	if now != nil {
+	subject := contract.FlagKey{ItemID: row.ItemID, ExecutionID: row.ExecutionID}
+	switch deployment.State {
+	case "failed":
+		return []FlagView{serverFlag("deployment_failed", deployment.CheckName+" on merge commit "+deployment.Commit+": failed",
+			"Rerun the post-merge check on GitHub, or land a fix or revert; "+
+				"a pass on this commit or a later base-branch commit clears this flag", row.ObservedAt, subject, false)}, nil
+	case "pending":
 		closed, err := time.Parse(time.RFC3339Nano, row.ClosedAt)
 		if err != nil {
 			return nil, err
 		}
-		deadline = closed.Add(24 * time.Hour)
-		expired = !now.Before(deadline)
-	}
-	subject := contract.FlagKey{ItemID: row.ItemID, ExecutionID: row.ExecutionID}
-	if expired && deployment.State == "deployed" {
-		return result, nil
-	}
-	if expired && deployment.State == "pending" {
-		return []FlagView{serverFlag("deployment_missing", deployment.CheckName+
-			" did not complete successfully within 24 hours of check-in on merge commit "+deployment.Commit,
-			"The owner checks the deployment workflow on GitHub; automatic deployment polling has ended",
-			timestamp(deadline), subject, true)}, nil
-	}
-	recovery := "Check the post-merge workflow on GitHub and rerun or repair it; reconciliation refreshes this flag"
-	reason := deployment.CheckName + " on merge commit " + deployment.Commit + ": " + deployment.State
-	if deployment.State == "deployed" {
-		recovery = "Informational: GitHub reported a successful deployment check"
-		if deployment.RecoveredBy != nil {
-			reason = deployment.CheckName + " failed on merge commit " + deployment.Commit +
-				" and passed on later commit " + *deployment.RecoveredBy
+		if deadline := closed.Add(deploymentMissingDelay); !now.Before(deadline) {
+			return []FlagView{serverFlag("deployment_missing", deployment.CheckName+
+				" did not complete successfully within 24 hours of check-in on merge commit "+deployment.Commit,
+				"A Captain checks the deployment workflow on GitHub and reruns or repairs it; automatic deployment polling has ended",
+				timestamp(deadline), subject, false)}, nil
 		}
 	}
-	if deployment.State == "failed" {
-		recovery = "Rerun the post-merge check on GitHub, or land a fix or revert; " +
-			"a pass on this commit or a later base-branch commit clears this flag"
-	}
-	kind := "deployment_" + deployment.State
-	if deployment.State == "deployed" {
-		kind = "deployed"
-	}
-	return []FlagView{serverFlag(kind, reason, recovery, row.ObservedAt, subject, false)}, nil
+	return nil, nil
 }
 
 func firstLine(value string) string {
@@ -82,8 +64,8 @@ func firstLine(value string) string {
 	return value
 }
 
-func observedFlags(row storage.ObservationProjection, state State, observation projectedObservation) ([]FlagView, error) {
-	result, err := deploymentFlags(row, observation, nil)
+func observedFlags(row storage.ObservationProjection, state State, observation projectedObservation, now time.Time) ([]FlagView, error) {
+	result, err := deploymentFlags(row, observation, now)
 	if err != nil {
 		return nil, err
 	}
@@ -102,25 +84,25 @@ func observedFlags(row storage.ObservationProjection, state State, observation p
 	}
 	if state.PublicationMode == DraftMode && pull.State == "open" && !pull.Draft {
 		result = append(result, serverFlag("draft_required", pull.URL+" is ready, but this item requires draft-only publication",
-			"The writer disables auto-merge and converts the PR to draft; never promote or merge it", row.ObservedAt, subject, true))
+			"The writer disables auto-merge and converts the PR to draft; never promote or merge it", row.ObservedAt, subject, false))
 	}
 	currentHead := state.Candidate
 	if present(row.HandoffHead) {
 		currentHead = row.HandoffHead
 	}
 	current := !present(currentHead) || pull.HeadSHA == *currentHead
-	driftHead, label := currentHead, "recorded candidate"
-	recovery := "Informational: the writer records the new head with its next result"
+	// A head past the recorded candidate needs no flag: the writer records it with its next result,
+	// and delivery returns a draft to self-review.
+	var driftHead *string
+	label, recovery := "", ""
 	switch {
 	case present(row.HandoffHead):
-		label = "publication handoff"
+		driftHead, label = row.HandoffHead, "publication handoff"
 		recovery = "Publish the reviewed handoff; if superseded, reacquire Building and review the current head, " +
 			"or stop and withdraw the writer to clear the handoff"
 	case present(state.ExternalHoldHead):
 		driftHead, label = state.ExternalHoldHead, "held candidate"
 		recovery = "If the external prerequisite still applies, use work wait to record it for the current candidate"
-	case state.PublicationMode == DraftMode:
-		recovery = "Informational: delivery returns the writer to self-review at the new head"
 	}
 	if present(driftHead) && pull.HeadSHA != *driftHead {
 		result = append(result, serverFlag("head_drift", pull.URL+" head "+pull.HeadSHA+" differs from the "+label+" "+*driftHead,
@@ -198,12 +180,9 @@ func observationFlags(tx storage.Tx, now time.Time, executionID string) ([]FlagV
 		}
 		var found []FlagView
 		if state.FinalOutput != nil {
-			if observation.Deployment == nil {
-				continue
-			}
-			found, err = deploymentFlags(row, observation, &now)
+			found, err = deploymentFlags(row, observation, now)
 		} else {
-			found, err = observedFlags(row, state, observation)
+			found, err = observedFlags(row, state, observation, now)
 			if err != nil {
 				return nil, err
 			}

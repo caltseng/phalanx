@@ -3,6 +3,7 @@ package application
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -21,6 +22,8 @@ const (
 	writerLaunchDelay     = 10 * time.Minute
 	writerProgressDelay   = 2 * time.Hour
 	observationStaleDelay = 15 * time.Minute
+	// The reconciler also stops polling a post-merge check this long after check-in.
+	deploymentMissingDelay = 24 * time.Hour
 )
 
 type FlagView struct {
@@ -31,7 +34,6 @@ type FlagView struct {
 	NotifyOwner bool   `json:"notify_owner"`
 	Source      string `json:"source"`
 	SessionID   string `json:"session_id,omitempty"`
-	Retained    bool   `json:"retained,omitempty"`
 }
 
 func elapsedSeconds(now, then time.Time) float64 {
@@ -77,6 +79,9 @@ func (a *App) RaiseFlag(ctx context.Context, request contract.Flag) (any, error)
 
 func (a *App) ClearFlag(ctx context.Context, request contract.FlagKey) (any, error) {
 	var result any
+	if reviewableMergeFlag(request.Kind) {
+		return nil, &Conflict{"Record the outcome of reviewing this merge with `review-flag`; it cannot be cleared without one"}
+	}
 	err := a.Store.Write(ctx, func(tx storage.Tx) error {
 		cleared, err := tx.ClearFlag(request.Kind, request.ItemID, request.ExecutionID, request.CaptainID)
 		if err != nil {
@@ -123,10 +128,33 @@ func captainStaleFlags(current pickupContext) ([]FlagView, error) {
 	return result, nil
 }
 
-func noLiveCaptainFlags(tx storage.Tx, current pickupContext) ([]FlagView, error) {
+// needsCaptain excludes flags about the coordination processes themselves, which matter only while there is work,
+// and sessions left open, which never block work.
+func needsCaptain(flag FlagView) bool {
+	return !flag.NotifyOwner && flag.Kind != "captain_stale" && flag.Kind != "reconciler_stale" && flag.Kind != "orphan_session"
+}
+
+// noLiveCaptainFlags is the one derived notice for the owner: without a Captain, nobody else acts on
+// open work or on the problems already found.
+func noLiveCaptainFlags(tx storage.Tx, current pickupContext, known []FlagView) ([]FlagView, error) {
+	if len(current.Live) > 0 {
+		return nil, nil
+	}
 	oldest, err := tx.OldestOpenWork()
-	if err != nil || oldest == nil || len(current.Live) > 0 {
-		return []FlagView{}, err
+	if err != nil {
+		return nil, err
+	}
+	reason, captainID := "No live Captain while open work exists", ""
+	if oldest == nil {
+		for index := range known {
+			if needsCaptain(known[index]) && (oldest == nil || known[index].FirstSeen < *oldest) {
+				oldest = &known[index].FirstSeen
+			}
+		}
+		if oldest == nil {
+			return nil, nil
+		}
+		reason = "No live Captain to handle the open problems"
 	}
 	first, err := time.Parse(time.RFC3339Nano, *oldest)
 	if err != nil {
@@ -151,7 +179,6 @@ func noLiveCaptainFlags(tx storage.Tx, current pickupContext) ([]FlagView, error
 			first = gone
 		}
 	}
-	reason, captainID := "No live Captain while open work exists", ""
 	if last != nil {
 		captainID = last.ID
 		reason += ". Last Captain " + last.ID + " (" + last.SessionRef + ") heartbeat " + last.HeartbeatAt
@@ -206,23 +233,9 @@ func idleCaptainFlags(tx storage.Tx, now time.Time, current pickupContext) ([]Fl
 		if *row.ReadySince > now.Add(-queueBacklogDelay).UnixMicro()/1000 {
 			continue
 		}
-		waiting := current.Admission[Stage(row.Stage)]
 		kind, reason, recovery := "", "", ""
-		if decision.Code == "paused" || (waiting != nil && (decision.Code == "capacity" || decision.Code == "held")) {
-			kind = "queue_backlogged"
-			base := *decision.Reason
-			if decision.Code != "paused" {
-				base = *waiting
-			}
-			reason = fmt.Sprintf("%s; Building %d/%d, Delivering %d, Total %d/%d", base,
-				current.Capacity.BuildingWriters, current.Capacity.MaxBuildingWriters, current.Capacity.DeliveringWriters,
-				current.Capacity.ActiveWriters, current.Capacity.MaxWriters)
-			recovery = "Wait for the affected capacity, resume dispatch or service eligible waiting PR fixes"
-		} else if decision.Code == "held" || decision.Code == "retry" || decision.Code == "not_ready" || decision.Code == "closing" {
-			continue
-		} else if !decision.Eligible {
-			kind, reason, recovery = "pickup_blocked", *decision.Reason, decision.Trigger
-		} else {
+		switch {
+		case decision.Eligible:
 			if *row.ReadySince > now.Add(-captainIdleDelay).UnixMicro()/1000 {
 				continue
 			}
@@ -230,9 +243,11 @@ func idleCaptainFlags(tx storage.Tx, now time.Time, current pickupContext) ([]Fl
 			reason = fmt.Sprintf("Dispatch overdue: runnable for 60 min with no registered writer; %d of %d writer slots occupied",
 				current.Capacity.ActiveWriters, current.Capacity.MaxWriters)
 			recovery = "A Captain launches it, or records a valid dependency, sequence or hold reason"
-		}
-		if hold := current.Holds[row.ID]; hold != "" {
-			reason += ". Captain hold: " + hold
+		// These waits resolve themselves or show their own reason on the item.
+		case slices.Contains([]string{"paused", "capacity", "held", "retry", "not_ready", "closing"}, decision.Code):
+			continue
+		default:
+			kind, reason, recovery = "pickup_blocked", *decision.Reason, decision.Trigger
 		}
 		delay := queueBacklogDelay
 		if kind == "captain_idle_with_work" {
@@ -240,7 +255,7 @@ func idleCaptainFlags(tx storage.Tx, now time.Time, current pickupContext) ([]Fl
 		}
 		result = append(result, serverFlag(kind, reason, recovery,
 			timestamp(time.UnixMilli(*row.ReadySince).UTC().Add(delay)),
-			contract.FlagKey{ItemID: row.ItemID, ExecutionID: row.ID}, kind == "pickup_blocked"))
+			contract.FlagKey{ItemID: row.ItemID, ExecutionID: row.ID}, false))
 		if len(result) >= derivedLimit {
 			break
 		}
@@ -282,7 +297,7 @@ func writerFlags(rows []storage.FlagWriter, now time.Time, current pickupContext
 				return nil, err
 			}
 			result = append(result, serverFlag("launch_unconfirmed", wait.Reason, wait.Trigger,
-				timestamp(created.Add(writerLaunchDelay)), subject, true))
+				timestamp(created.Add(writerLaunchDelay)), subject, false))
 		}
 		capacityWait := buildingRequestBlocked(current.Capacity, row.ID, row.Building, row.BuildingRequestedAt)
 		if row.State == "busy" && !capacityWait && !row.DeliveryHeld {
@@ -498,32 +513,35 @@ func archiveFlags(tx storage.Tx, writers []storage.FlagWriter, captains []storag
 		if err != nil {
 			return nil, err
 		}
-		flag := serverFlag("orphan_session", "Session "+row.SessionID+" archive "+row.Outcome+": "+row.Reason,
-			"Preserve local work before archiving; for a runtime refusal, the owner must resolve it. Do not retry a refused archive.",
-			timestamp(stamp), contract.FlagKey{}, true)
-		flag.SessionID = row.SessionID
+		recovery := "A Captain preserves any local work and closes the session through its creator. Do not retry a refused archive."
 		if row.Outcome == "blocked" && strings.HasPrefix(row.Reason, retainedWriterPrefix) {
 			writerID, reason, ok := strings.Cut(strings.TrimPrefix(row.Reason, retainedWriterPrefix), ": ")
-			flag.Retained = ok && strings.TrimSpace(reason) != "" &&
-				retention[writerID] == recordedSessionKey(row.SessionID, "").id
-			if flag.Retained {
-				flag.Recovery = "Acknowledged: retain the predecessor until the named writer ends; then resume creator-owned cleanup."
-				flag.NotifyOwner = false
-			} else {
-				flag.Recovery = "Retention is no longer verified. Recheck the exact session and resume creator-owned cleanup."
+			if ok && strings.TrimSpace(reason) != "" && retention[writerID] == recordedSessionKey(row.SessionID, "").id {
+				// Nobody acts on a verified retention until its named writer ends.
+				continue
 			}
+			recovery = "Retention is no longer verified. Recheck the exact session and resume creator-owned cleanup."
 		}
+		flag := serverFlag("orphan_session", "Session "+row.SessionID+" archive "+row.Outcome+": "+row.Reason,
+			recovery, timestamp(stamp), contract.FlagKey{}, false)
+		flag.SessionID = row.SessionID
 		result = append(result, flag)
 	}
 	return result, nil
 }
 
-func activeOverdueFlags(tx storage.Tx, now time.Time, known []FlagView, executionID string) ([]FlagView, error) {
+// holdNamesOwner reports whether a hold records "<responsible role>: <reason>", as the hold commands write it.
+func holdNamesOwner(hold *Wait) bool {
+	owner, reason, ok := strings.Cut(hold.Reason, ": ")
+	return ok && strings.TrimSpace(owner) != "" && strings.TrimSpace(reason) != ""
+}
+
+func activeOverdueFlags(tx storage.Tx, now time.Time, known []FlagView, holds map[string]string, executionID string) ([]FlagView, error) {
 	byExecution := map[string][]FlagView{}
 	for _, flag := range known {
 		byExecution[flag.ExecutionID] = append(byExecution[flag.ExecutionID], flag)
 	}
-	rows, err := tx.ActiveOverdue(timestamp(now.Add(-activeOverdueDelay)), executionID, derivedLimit)
+	rows, err := tx.ActiveOverdue(timestamp(now.Add(-activeOverdueDelay)), executionID)
 	if err != nil {
 		return nil, err
 	}
@@ -537,7 +555,17 @@ func activeOverdueFlags(tx storage.Tx, now time.Time, known []FlagView, executio
 		if err != nil {
 			return nil, err
 		}
+		if holds[row.ID] != "" || row.Held && state.ExternalHold != nil && holdNamesOwner(state.ExternalHold) {
+			continue
+		}
+		if len(result) >= derivedLimit {
+			break
+		}
 		evidence, recovery := []string{}, []string{}
+		if row.Held {
+			evidence = append(evidence, "The recorded hold names no responsible owner or reason")
+			recovery = append(recovery, "Record the hold again with --actor and --reason, or clear it")
+		}
 		if state.Wait != nil {
 			evidence = append(evidence, "Recorded wait: "+state.Wait.Reason)
 			recovery = append(recovery, "Recorded resume trigger: "+state.Wait.Trigger)
@@ -594,6 +622,9 @@ func scopedFlagContext(tx storage.Tx, now time.Time) (pickupContext, error) {
 	if err != nil {
 		return current, err
 	}
+	if current.Holds, err = liveCaptainHolds(tx, current.Live); err != nil {
+		return current, err
+	}
 	current.admissionContext, err = admissionSnapshot(tx, nil, now)
 	return current, err
 }
@@ -620,7 +651,11 @@ func executionFlags(tx storage.Tx, now time.Time, executionID string, snapshot *
 				continue
 			}
 		}
-		flags = append(flags, storedFlag(row))
+		flag := storedFlag(row)
+		if reviewableMergeFlag(row.Kind) {
+			flag.Recovery += reviewMergeRecovery
+		}
+		flags = append(flags, flag)
 	}
 	var current pickupContext
 	if snapshot != nil {
@@ -639,9 +674,6 @@ func executionFlags(tx storage.Tx, now time.Time, executionID string, snapshot *
 	}
 	if executionID == "" {
 		if err := appendFlags(captainStaleFlags(current)); err != nil {
-			return nil, err
-		}
-		if err := appendFlags(noLiveCaptainFlags(tx, current)); err != nil {
 			return nil, err
 		}
 		if err := appendFlags(idleCaptainFlags(tx, now, current)); err != nil {
@@ -677,8 +709,13 @@ func executionFlags(tx storage.Tx, now time.Time, executionID string, snapshot *
 			return nil, err
 		}
 	}
-	if err := appendFlags(activeOverdueFlags(tx, now, flags, executionID)); err != nil {
+	if err := appendFlags(activeOverdueFlags(tx, now, flags, current.Holds, executionID)); err != nil {
 		return nil, err
+	}
+	if executionID == "" {
+		if err := appendFlags(noLiveCaptainFlags(tx, current, flags)); err != nil {
+			return nil, err
+		}
 	}
 	sort.SliceStable(flags, func(i, j int) bool {
 		return flags[i].FirstSeen < flags[j].FirstSeen || flags[i].FirstSeen == flags[j].FirstSeen && flags[i].Kind < flags[j].Kind

@@ -66,6 +66,20 @@ dependents. Add `--repair` to correct an execution already cancelled as obsolete
 `--execution`/`--version` as for `cancel`. Captains use `phx shift record-delivery` with the
 same options (no `--base`; the shift mapping supplies it).
 
+### Review a flagged merge
+
+A flag about a merge that already happened stays open until someone verifies it and records
+what they concluded:
+
+```powershell
+python -m phalanx review-flag <item_id> <execution_id> --kind merge_outside_check_in_target --outcome "I merged it on purpose"
+```
+
+Captains use `phx shift review-flag --captain <id> --item <item> --execution <execution>
+--kind <kind> --outcome "<conclusion>"`. This removes the open flag and adds the flag's evidence,
+outcome and reviewer to the execution timeline. Observing the same merge again does not reopen
+it, and these flags cannot be cleared without an outcome.
+
 Register the expected remote without credentials. [Repository onboarding](install.md#onboard-a-repository-in-one-step) verifies GitHub's automatic head-branch deletion setting. `intake`, `ingest-issue` and API `repository_id` accept a registered repository ID or its GitHub `owner/name` (case-insensitive); a name resolves to the stored repository ID, and fails without creating work when no registration or several registrations match. Intake targets are `report` for a stored Markdown field report, `ready_for_check_in` for a reviewed PR, and `checked_in` for a verified merge (the default). The writer merges only a current `checked_in` target after the [merge decision gates](writer-operations.md#merge-decision-before-auto-merge) pass. Reuse `--key` when retrying the same request. The [API reference](api.md#work-items-and-executions) covers the full intake body and steering.
 
 ### Deliver a PR that stays a draft
@@ -262,7 +276,7 @@ for direct loopback clients only; leave it unset on hosted servers, reverse prox
 tunnels. After enabling it, confirm that unauthenticated `/v1` writes still return 401.
 [Roles and authentication](api.md#roles-and-authentication) defines what each mode allows.
 
-Scribe lists items that need you, flags, Captains, and active, queued and recently closed
+Scribe lists items that need you, Captains, and active, queued and recently closed
 work. Expand a row for its history, prerequisites, stored report and any question's exact
 `reply` command. **+ / New work item** files through intake and defaults to **Merged**
 (`checked_in`, a display label only); see [the form contract](../DASHBOARD.md#new-work-item-local-board).

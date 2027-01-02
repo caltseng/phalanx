@@ -2,9 +2,10 @@
   "use strict";
 
   const { h, safeUrl, duration } = window.PhalanxOperatorHelpers;
-  const { label, short, epoch, stamp, ago, sessionTarget, sessionNode, prNumber, outcomeKey, legacySupersedingItem } =
+  const { label, short, epoch, stamp, ago, sessionTarget, sessionNode, prNumber, outcomeKey, legacySupersedingItem,
+    flagName, needsOwner, asksOwner } =
     window.PhalanxOperatorFormat;
-  const { reportLink, chips, captainReference, itemCaptain, pager } = window.PhalanxOperatorRows;
+  const { reportLink, captainReference, itemCaptain, pager } = window.PhalanxOperatorRows;
 
   const STAGES = ["development", "self_review", "publication", "delivery",
     "report_drafting", "report_review", "report_storage"];
@@ -21,6 +22,15 @@
     if (merge.method) parts.push(label(merge.method));
     parts.push(h("code", { text: merge.mergeCommit.slice(0, 12), title: merge.mergeCommit }));
     return h("span", {}, ...parts.flatMap((part, index) => index ? [" · ", part] : [part]));
+  }
+
+  // The post-merge result stays on the closed item; only a failed or overdue one is also a problem for a Captain.
+  function deployment(item) {
+    const result = { deployed: "passed", failed: "failed", pending: "has not finished" }[item.deployment?.state];
+    if (!result) return null;
+    const { check, commit, recoveredBy } = item.deployment;
+    return h("span", {}, check + " " + result + (recoveredBy ? " on later commit " : " on merge commit "),
+      h("code", { text: (recoveredBy || commit).slice(0, 12), title: recoveredBy || commit }));
   }
 
   function facts(pairs) {
@@ -358,6 +368,7 @@
           item.prState === "merged" && !item.delivery &&
             h("span", { class: "faint", text: " · merged on GitHub; not a verified delivery" }))],
         ["Delivery", delivery(item, now)],
+        ["Deployment", deployment(item)],
         ["Output", reportLink(item, recordReport)],
         ["Cancellation reason", cancellation?.reason && h("span", { class: "pre", text: cancellation.reason })],
         [cancellation?.reason_category === "duplicate" ? "Duplicate of" : "Superseded by",
@@ -404,30 +415,29 @@
     // Raw Captain-facing wait fields stay available, but out of the operator's way.
     const diagnostics = [
       ["Wait reason", !item.finalizationStalled && item.waitReason], ["Resumes on", item.resumeTrigger],
+      ...flags.filter(flag => !needsOwner(flag)).map(flag => [flagName(flag), flag.reason + "\n" + flag.recovery]),
       ["Pickup", item.pickup && [item.pickup.code, item.pickup.reason, item.pickup.trigger].filter(Boolean).join(" · ")]
     ].filter(([, text]) => text);
     if (diagnostics.length) {
       box.append(h("details", { class: "block diagnostics" }, h("summary", { text: "Diagnostics" }),
         diagnostics.map(([heading, text]) => h("div", {}, h("h4", { text: heading }), h("p", { class: "pre", text })))));
     }
-    if (flags.length) {
-      const list = h("ul", { class: "plain" });
-      for (const flag of flags) {
-        list.append(h("li", {}, ...chips([flag]),
-          " " + flag.reason + " ", h("span", { class: "faint", text: "→ " + flag.recovery + " · " }), ago(flag.firstSeen, now)));
-      }
-      box.append(h("div", { class: "block" }, h("h4", { text: "Flags" }), list));
+    for (const flag of flags.filter(needsOwner)) {
+      box.append(h("div", { class: "block ask" }, h("h4", { text: "Needs you" }),
+        h("p", { class: "pre", text: flag.recovery }), h("p", { class: "faint pre", text: flag.reason })));
     }
     if (data.question) {
-      const question = h("div", { class: "block ask" },
-        h("h4", { text: stale ? "Previous question (not current)" : "Question for the owner" }),
+      const forOwner = asksOwner(item);
+      const question = h("div", { class: forOwner ? "block ask" : "block" },
+        h("h4", { text: stale ? "Previous question (not current)"
+          : forOwner ? "Question for the owner" : "Question for a Captain" }),
         h("p", { class: "pre", text: data.question.prompt }));
       if (data.question.options?.length) {
         question.append(h("ul", { class: "options" }, data.question.options.map(option =>
           h("li", { class: option === data.question.proposedDefault ? "default" : "", text: option }))));
       }
       if (data.question.proposedDefault) question.append(h("p", { class: "faint pre", text: "Proposed default: " + data.question.proposedDefault }));
-      if (!stale && item.itemId && item.version) {
+      if (!stale && forOwner && item.itemId && item.version) {
         question.append(h("p", {}, h("code", { class: "cmd", text: "python -m phalanx reply " + item.itemId + " " + item.id +
           " \"ANSWER\" --version " + item.version + " --key reply-" + short(item.id) + "-v" + item.version })));
       }

@@ -163,13 +163,13 @@ class ShiftArchiveTest(ShiftRepositoryFixture, SharedServerFixture, unittest.Tes
         git(root, "clone", "-q", "--shared", "-b", "main", str(bare), str(checkout))
         return checkout, bare.as_uri()
 
-    def ended_writer(self, *, push=True, **options):
+    def ended_writer(self, *, push=True, session="worker", **options):
         captain = shift.start(self.api, self.charter, "creator", config=self.config)["captain"]["id"]
         item = self.item(**options)
         launched = shift.launch(self.api, self.config, self.charter, captain, item["id"])
         route = f"/v1/items/{item['id']}/executions/{launched['execution_id']}/writer"
         self.api(route, method="PATCH", body={
-            "captain_id": captain, "writer_id": launched["writer"]["id"], "session_id": "worker"})
+            "captain_id": captain, "writer_id": launched["writer"]["id"], "session_id": session})
         worktree = Path(launched["worktree"])
         if push:
             git(worktree, "push", "-q", "origin", "HEAD")
@@ -1078,13 +1078,17 @@ class ShiftArchiveTest(ShiftRepositoryFixture, SharedServerFixture, unittest.Tes
         self.assertFalse(checked["can_archive"])
         self.assertEqual((checked["outcome"], checked["reason"]),
                          ("refused", "Only the creator may archive"))
-        flags = self.api("/v1/flags")["flags"]
-        self.assertTrue(any(flag["kind"] == "orphan_session"
-                            and "Only the creator may archive" in flag["reason"] for flag in flags))
+
+        def orphans():
+            return [flag for flag in self.api("/v1/flags")["flags"] if flag["kind"] == "orphan_session"]
+
+        (flag,) = orphans()
+        self.assertIn("Only the creator may archive", flag["reason"])
+        self.assertFalse(flag["notify_owner"], "A session left open stays with Captains")
         recorded = shift_archive.archive_result(self.api, "worker", "blocked", "Do not replace refusal", "other")
         self.assertEqual(recorded["outcome"], "refused")
         shift_archive.archive_result(self.api, "worker", "archived", "Owner confirmed archived", "owner")
-        self.assertFalse(any(flag["kind"] == "orphan_session" for flag in self.api("/v1/flags")["flags"]))
+        self.assertEqual(orphans(), [])
 
     def test_archived_cleanup_notice_does_not_repeat_archive_check(self):
         _, item, _ = self.ended_writer()

@@ -40,7 +40,7 @@ type pickupContext struct {
 
 func pickupSnapshot(tx storage.Tx, now time.Time) (pickupContext, error) {
 	result := pickupContext{Live: map[string]storage.Captain{}, Captains: []pickupCaptain{},
-		Holds: map[string]string{}, Admission: map[Stage]*string{}}
+		Admission: map[Stage]*string{}}
 	rows, live, err := liveSnapshot(tx, now)
 	if err != nil {
 		return result, err
@@ -69,14 +69,8 @@ func pickupSnapshot(tx storage.Tx, now time.Time) (pickupContext, error) {
 			RawPickup:   json.RawMessage(row.PickupJSON), Runtime: pickup.runtime, Account: pickup.account,
 			WorkspaceReadOnly: pickup.WorkspaceReadOnly, LaunchBlocker: pickup.LaunchBlocker})
 	}
-	holds, err := tx.ActiveCaptainHolds()
-	if err != nil {
+	if result.Holds, err = liveCaptainHolds(tx, live); err != nil {
 		return result, err
-	}
-	for _, hold := range holds {
-		if _, live := result.Live[hold.CaptainID]; live {
-			result.Holds[hold.ExecutionID] = hold.Reason
-		}
 	}
 	if result.Handoffs, err = openHandoffs(tx); err != nil {
 		return result, err
@@ -89,6 +83,21 @@ func pickupSnapshot(tx storage.Tx, now time.Time) (pickupContext, error) {
 		result.Admission[stage] = admissionReason(result.Capacity, stage)
 	}
 	return result, nil
+}
+
+// liveCaptainHolds maps held executions to their reasons. A hold lapses when its Captain is no longer live.
+func liveCaptainHolds(tx storage.Tx, live map[string]storage.Captain) (map[string]string, error) {
+	rows, err := tx.ActiveCaptainHolds()
+	if err != nil {
+		return nil, err
+	}
+	holds := map[string]string{}
+	for _, hold := range rows {
+		if _, ok := live[hold.CaptainID]; ok {
+			holds[hold.ExecutionID] = hold.Reason
+		}
+	}
+	return holds, nil
 }
 
 type PickupDecision struct {

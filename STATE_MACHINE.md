@@ -43,9 +43,9 @@ flowchart TD
 | `development` (verified no-change allowed) | Current writer submits `no_change` with the inspected base SHA, candidates considered and why retained, and checks run. The item's acceptance criteria explicitly authorize this outcome, and publication has never been attempted. | Atomically store the evidence report, complete as `no_change`, and retire the writer and its capacity. Do not satisfy PR milestones. |
 | `self_review` | Review the exact candidate against the request, correctness and repository rules; record notes and reviewed candidate. | `publication` on success; `development` with findings for changes. |
 | `publication` | Writer pushes the prepared branch and opens or reuses one PR with the explicit target base. Honor publication mode and current target. Report its URL; it must belong to the registered repo and not be a PR merged by an earlier execution. | `delivery`, waiting for trusted reconciler observations. No `changes_required` here: fix the same PR during delivery. |
-| `delivery` | Trusted timestamped GitHub observation of the recorded primary PR and exact head. GitHub wins over cached facts. | Verified requested target completes. Failed/pending checks, feedback, conflict, changed head or wrong base remain visible waits/flags for the writer. Closed without merge asks for input; a reply queues delivery. |
+| `delivery` | Trusted timestamped GitHub observation of the recorded primary PR and exact head. GitHub wins over cached facts. | Verified requested target completes. Failed/pending checks, feedback, conflict, changed head or wrong base remain visible waits/flags for the writer. Closed without merge asks a Captain for direction; a reply queues delivery. |
 | `report_drafting` | Submit recoverable Markdown; server stores a content-addressed draft. | `report_review`. |
-| `report_review` | Check exact draft against the request, evidence and links; submit its revision. | `report_storage` on success; `report_drafting` with findings otherwise. After two revision rounds that return the same draft and findings, pause drafting for an owner reply. |
+| `report_review` | Check exact draft against the request, evidence and links; submit its revision. | `report_storage` on success; `report_drafting` with findings otherwise. After two revision rounds that return the same draft and findings, pause drafting for a Captain reply. |
 | `report_storage` | Submit the reviewed revision; store it idempotently. | Complete atomically with the report. Retry storage without redrafting. |
 
 Report stages retain Building. An explicitly authorized isolated
@@ -53,7 +53,7 @@ Report stages retain Building. An explicitly authorized isolated
 publication transition and does not change the report output or delivery ceiling.
 
 The report-review guard compares consecutive returns by content-addressed draft revision
-and exact findings. A changed revision or findings starts a new streak. An owner reply
+and exact findings. A changed revision or findings starts a new streak. A reply
 also resets the streak and resumes drafting with the latest findings.
 
 ### Publication and delivery targets
@@ -97,7 +97,8 @@ overwrite newer facts except a merge.
 
 Trusted local checks are reconciler flags, not a Phalanx gate (D3). Writers follow repository
 checks; GitHub reviews, checks and rulesets gate merging. Optional post-merge deployment
-observations are flags, not stages or delivery gates.
+observations show on the closed item and are flagged only on failure or after 24 hours pending;
+they are not stages or delivery gates.
 
 The deterministic item branch constrains pre-publication discovery, not the name of an
 already registered primary PR; see the
@@ -160,7 +161,7 @@ stateDiagram-v2
 | Prerequisite satisfied | Re-evaluate durable milestones in bounded batches and at claim time. Unrelated items remain runnable. Failed/cancelled upstream work never qualifies through its disposition report. |
 | Human judgment | Save question/options/default/handoff and notify. A bound writer in attempt-free `delivery`/`waiting_for_external` may submit versioned `needs_input` through the same result route without an attempt, transitioning to `waiting_for_input` and Needs-you without changing allocations. Refuse stale versions, stops/finalization and open attempts; do not renew an already-open question. Captain replies record `answered_by: captain`; owner is the default. Reply queues the same stage, retaining its writer and context; `work next` opens the fresh attempt. An obsolete, explicitly head-bound ready-delivery release question can instead be retired with that head, exact question version and evidence; rework still requires Building and retirement does not record a reply. |
 | Repository pickup | A registered repository without an eligible runner stays queued with a checkout, placement or trust reason. |
-| External wait | Store the delivery or finalization reason and resume trigger. The bound writer can record or replace a ready-delivery hold on the current candidate while running or waiting, using its current attempt if one is open. Clearing the hold is attempt-free. An execution waiting on a recorded delivery hold is not flagged overdue or stalled; open-PR readiness cannot complete while held. A verified target merge still completes; report finalization retries independently. |
+| External wait | Store the delivery or finalization reason and resume trigger. The bound writer can record or replace a ready-delivery hold on the current candidate while running or waiting, using its current attempt if one is open. Clearing the hold is attempt-free. An execution waiting on a recorded delivery hold that names its owner and reason is not flagged overdue or stalled; open-PR readiness cannot complete while held. A verified target merge still completes; report finalization retries independently. |
 | Work hold | Before delivery, the bound writer (version-checked; with its open attempt, or attempt-free on queued or held work) or an acting Captain (version-checked, no open attempt) records an owner-directed reason and resume trigger in `external_hold`, moving the execution to `waiting_for_external` at its stage. Held work is outside pickup and `active_overdue`. Clearing the hold requeues the same stage for the retained writer. See [work holds](docs/writer-operations.md#work-holds-before-delivery). |
 | Interrupted writer | No timed expiry. Verify native state, exact session and preserved local work. Discover uncertain launch by nonce before launching. Replacement must name the current writer and attest it stopped; atomically transfer allocations/pending requests and revoke the old credential. |
 | Owner handoff | Owner-only and keyed. Moves coordination of chosen nonterminal items, or a source Captain's whole shift, to a live, active Captain; stage, status, version, attempt, wait, question and writer binding stay as they are. While that Captain is live and active, others cannot register, replace, withdraw or hold the writer. An inherited writer ends or is replaced only after its recorded state is `stopped`, which its launching Captain may still report; that Captain itself ends it under the ordinary rule. See [owner handoff](docs/direct-sessions.md#hand-work-to-another-captain). |
@@ -194,6 +195,9 @@ If a successor checks in the same PR, merged head and merge commit with a record
 independent approval that verifiably predates the merge, reconciliation does not
 raise `merge_outside_check_in_target` or `independent_review_gate_violation` on
 the predecessor. The flag view re-evaluates existing flags against the same evidence.
+Otherwise flags about a past merge close only when a Captain or the owner records a review
+outcome. That appends `merge_flag_reviewed` to the history without changing the execution's
+state, and the same merge cannot raise the flag again.
 
 A required checkpoint that exists only locally pins recovery to that host until safely preserved.
 

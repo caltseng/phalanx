@@ -829,14 +829,12 @@ func TestPostgresFlagHistoryParity(t *testing.T) {
 		}
 		kinds := map[string]string{}
 		for _, flag := range got {
-			if flag.ExecutionID != "" && (strings.HasPrefix(flag.Kind, "deployment_") || flag.Kind == "deployed" || flag.Kind == "observation_stale") {
+			if flag.ExecutionID != "" && (strings.HasPrefix(flag.Kind, "deploy") || flag.Kind == "observation_stale") {
 				kinds[flag.ExecutionID] = flag.Kind
 			}
 		}
 		expected := map[string]string{"failed": "deployment_failed"}
-		if offset < 0 {
-			expected["success"], expected["pending"] = "deployed", "deployment_pending"
-		} else {
+		if offset >= 0 {
 			expected["active"], expected["pending"] = "observation_stale", "deployment_missing"
 		}
 		if !reflect.DeepEqual(kinds, expected) {

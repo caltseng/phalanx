@@ -519,3 +519,66 @@ func TestSessionFlagsMergeTypedReportsWithEarliestFirstSeen(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestPostMergeCheckIsFlaggedOnlyWhenItFailsOrOverrunsItsLimit(t *testing.T) {
+	closed := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+	row := storage.ObservationProjection{ItemID: "item", ExecutionID: "execution",
+		ClosedAt: timestamp(closed), ObservedAt: timestamp(closed)}
+	for _, test := range []struct {
+		state, kind string
+		age         time.Duration
+	}{
+		{"deployed", "", time.Minute}, {"deployed", "", 48 * time.Hour}, {"disabled", "", time.Minute},
+		{"pending", "", deploymentMissingDelay - time.Microsecond},
+		{"pending", "deployment_missing", deploymentMissingDelay},
+		{"failed", "deployment_failed", time.Minute}, {"failed", "deployment_failed", 48 * time.Hour},
+	} {
+		flags, err := deploymentFlags(row, projectedObservation{Deployment: &contract.Deployment{
+			Commit: "abc", CheckName: "Tests", State: test.state}}, closed.Add(test.age))
+		if err != nil {
+			t.Fatal(err)
+		}
+		kind := ""
+		if len(flags) > 0 {
+			kind = flags[0].Kind
+		}
+		if kind != test.kind || len(flags) > 1 {
+			t.Errorf("%s after %s raised %+v, want %q", test.state, test.age, flags, test.kind)
+		}
+	}
+}
+
+type openWorkTx struct {
+	storage.Tx
+	oldest *string
+}
+
+func (tx openWorkTx) OldestOpenWork() (*string, error) { return tx.oldest, nil }
+
+func TestProblemsReachTheOwnerOnlyWithoutALiveCaptain(t *testing.T) {
+	now := timestamp(time.Now())
+	live := pickupContext{Live: map[string]storage.Captain{"live": {}}}
+	for _, test := range []struct {
+		name    string
+		oldest  *string
+		current pickupContext
+		kind    string
+		notify  bool
+	}{
+		{"open work", &now, pickupContext{}, "", true},
+		{"closed work with a failed deployment", nil, pickupContext{}, "deployment_failed", true},
+		{"closed work with only a stale Captain", nil, pickupContext{}, "captain_stale", false},
+		{"closed work with only a session left open", nil, pickupContext{}, "orphan_session", false},
+		{"nothing to do", nil, pickupContext{}, "", false},
+		{"live Captain", &now, live, "deployment_failed", false},
+	} {
+		known := []FlagView{}
+		if test.kind != "" {
+			known = append(known, FlagView{Kind: test.kind, FirstSeen: now})
+		}
+		flags, err := noLiveCaptainFlags(openWorkTx{oldest: test.oldest}, test.current, known)
+		if err != nil || (len(flags) == 1 && flags[0].NotifyOwner) != test.notify {
+			t.Errorf("%s: %v %v", test.name, flags, err)
+		}
+	}
+}

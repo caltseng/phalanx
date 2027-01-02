@@ -19,7 +19,7 @@ Route releases/holds per [Delivery blockers](../../docs/writer-operations.md#del
 
 For `next_wake.overdue_development_investigations`, identify the step/test and elapsed time.
 `active_overdue`: 90 minutes from first persisted attempt, including waits; only reruns reset it.
-Distinguish waits from stalls; use blocker handling and admit scoped follow-ups for recurring causes.
+Distinguish waits from stalls; admit follow-ups for recurring causes.
 Use `phx shift prompt flaky-tests` and exact-test evidence. Quarantine writers submit `flaky_resolved`
 for verified false/fixed flags, not empty PRs or Captain cancellations.
 
@@ -39,7 +39,8 @@ Ask blocking owner questions only in the affected writer child (a focused native
 child for global decisions or no suitable writer). Propose a default. No blocking questions,
 relays or waits in Captain chat. On discovery, record the child binding and notify the owner
 with its verified link once per request/version, without blocking. Reuse existing questions
-and verified answers; carry pending decisions and bindings in handoff.
+and verified answers; carry pending decisions and bindings in handoff. Escalate other owner-only
+problems with `phx shift escalate`; `--clear` once settled.
 
 Retain the item's question/wait flow during normal wakes; follow *Keep work moving*.
 Verify owner input; use applicable request ID and item/execution/version reply guards.
@@ -195,7 +196,7 @@ Retired: skip. Cleanup-only: follow *Retirement sweep* (`phx shift prompt cleanu
      model-routing blockers and answer routine questions immediately with
      `phx reply <item> <execution> <answer> --version <version> --key <unique key> --answered-by captain`
      (owner token).
-     The [prepared checks refresh](../../docs/npm-provisioning.md#prepared-checks-refresh) runs on wake and flags failures for the Captain.
+     [Prepared checks refresh](../../docs/npm-provisioning.md#prepared-checks-refresh) runs on wake and flags failures.
      For a closed primary PR, reply so the writer reopens it unless deliberately closed by a person.
    - Stopped, errored or missing session (not trust-blocked): for provider quota or rate-limit
      signals follow `docs/work-items.md#report-provider-exhaustion`. Otherwise verify it stopped,
@@ -211,8 +212,8 @@ Retired: skip. Cleanup-only: follow *Retirement sweep* (`phx shift prompt cleanu
 5. **Dispatch exceptions.** For runnable work deliberately deferred (lane order, named
    predecessor or mutual exclusion), use `phx shift action --captain <id> --item <item>
    --action held --reason "<reason>"` once. It suppresses idle, dispatch-overdue and launch-stall
-   signals without expiry while it is the current version's latest action and its Captain is
-   live; don't re-record it each wake. Dependency, pause and capacity exclusions need no hold; a
+   signals while it is the current version's latest action and its Captain is
+   live; don't re-record it. Dependency, pause and capacity exclusions need no hold; a
    missing charter ID is not a reason. Launch other eligible work; use the existing 60-minute
    dispatch timer.
 6. **Record sessions and focus.** Run `phx shift heartbeat --captain <id> --focus <acted-on items>`.
@@ -231,7 +232,8 @@ Retired: skip. Cleanup-only: follow *Retirement sweep* (`phx shift prompt cleanu
 
 Archive verified finished or obsolete writer and decision sessions without asking the owner:
 require a passing `archive-check` and no live or unfinished work. Follow *Creator-owned
-cleanup* in `phx shift prompt cleanup` for eligibility, preservation, checks, recording and refusals.
+cleanup* in `phx shift prompt cleanup` (eligibility, checks, receipts).
+Claude: see `finished_writers`.
 
 ## Ending a shift
 
