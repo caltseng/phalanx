@@ -20,7 +20,7 @@ from phalanx.local_checks import run_check
 from phalanx.github import DEPLOYMENT_WINDOW, CommitChecks, GitHubClient, GitHubError, HTTPResponse
 from phalanx.github_checks import CheckCollection
 from phalanx.issue_closure import delivered_issue_snapshot
-from phalanx.reconciler import Reconciler, ReconcilerError
+from phalanx.reconciler import RECOVERY_CHECKS, RECOVERY_COMMITS, Reconciler, ReconcilerError
 from phalanx.reconciler_status import reconcile_status
 from phalanx.validation import GateResult, GateState
 from phalanx.file_lock import try_file_lock
@@ -1234,7 +1234,7 @@ class ReconcilerPassTest(unittest.TestCase):
         for runs, expected in cases:
             with self.subTest(runs=runs):
                 github.get_commit_checks = lambda sha, **kw: CommitChecks(sha, tuple(runs), ())
-                self.assertEqual(reconciler.deployment(github, "repo", OTHER, "deploy", "main")["state"], expected)
+                self.assertEqual(reconciler.deployment(github, "repo", OTHER, "deploy", "main")[0]["state"], expected)
         for invalid in (dict(run, head_sha=HEAD), dict(run, conclusion=None), dict(run, id=None)):
             github.get_commit_checks = lambda sha, **kw: CommitChecks(sha, (invalid,), ())
             with self.assertRaises(GitHubError):
@@ -1254,9 +1254,10 @@ class ReconcilerPassTest(unittest.TestCase):
                 get_commit_checks=Mock(side_effect=checks),
                 get_recent_first_parents=Mock(return_value=history, side_effect=error),
                 is_on_branch=lambda sha, later: contained)
-            result = self.reconciler(FakeAPI([], {})).deployment(
+            result, recovery_error = self.reconciler(FakeAPI([], {})).deployment(
                 github, "repo", commit, "Tests", "main", previous)
             self.assertEqual((result["commit"], result["check_name"]), (commit, "Tests"))
+            self.assertIs(recovery_error, error)
             return result["state"], result.get("recovered_by")
 
         failed = {OTHER: "failure"}
@@ -1286,9 +1287,89 @@ class ReconcilerPassTest(unittest.TestCase):
             get_recent_first_parents=Mock(return_value=(tip, second, first)))
         reconciler = self.reconciler(FakeAPI([], {}))
         for commit in (first, second):
-            self.assertEqual(reconciler.deployment(github, "repo", commit, "Tests", "main")["state"], "failed")
+            self.assertEqual(reconciler.deployment(github, "repo", commit, "Tests", "main")[0]["state"], "failed")
         github.get_recent_first_parents.assert_called_once_with("main")
         self.assertEqual([call.args[0] for call in github.get_commit_checks.call_args_list].count(tip), 1)
+
+    def failed_deployments(self, count):
+        """Recorded failures on a red main, as an API that stores posted deployments and a counting GitHub."""
+        self.config["repositories"] = {"repo": {"base_branch": "main", "post_merge_check": "Tests"}}
+        closed, pulls = [], []
+        for number in range(1, count + 1):
+            primary = f"https://github.com/example/repo/pull/{number}"
+            merge = f"{number:040x}"
+            closed.append(dict(execution(f"item{number}", primary=primary), outcome="checked_in",
+                               deployment={"commit": merge, "check_name": "Tests", "state": "failed"}))
+            pulls.append(replace(pull_request(HEAD, item_branch(f"item{number}"), state="closed"), number=number,
+                                 url=primary, merged=True, merge_commit_sha=merge))
+        api = FakeAPI([], {"repo": "https://github.com/example/repo"}, closed=closed)
+        original_call = api.call
+
+        def call(path, body=None):
+            result = original_call(path, body)
+            if path.endswith("/github-observation"):
+                row, = (row for row in closed if row["item_id"] == path.split("/")[3])
+                row["deployment"] = body["deployment"]
+            return result
+
+        api.call = call
+        later = [f"{number:040x}" for number in range(1000, 1030)]
+        passing = set()
+        github = self.github["repo"] = FakeGitHub(pulls)
+        github.get_commit_checks = Mock(side_effect=lambda sha, **kw: CommitChecks(sha, ({
+            "id": 2, "name": "Tests", "head_sha": sha, "status": "completed",
+            "conclusion": "success" if sha in passing else "failure"},), ()))
+        github.get_recent_first_parents = Mock(return_value=tuple(later))
+        github.is_on_branch = Mock(return_value=True)
+        return api, github, passing, later
+
+    def test_many_recorded_failures_take_turns_within_a_fixed_request_cost(self):
+        api, github, passing, later = self.failed_deployments(23)
+        # A merge without a recorded failure never waits for a turn.
+        api.closed[0]["deployment"] = None
+        reconciler = self.reconciler(api)
+        self.assertEqual(reconciler.run_pass(), {"observed": RECOVERY_CHECKS + 1, "checked": 0, "errors": []})
+        self.assertIn("item1", [item for item, _ in api.posts])
+        api.posts.clear()
+        passes = -(-23 // RECOVERY_CHECKS)
+        for _ in range(passes):
+            github.get_commit_checks.reset_mock()
+            github.get_recent_first_parents.reset_mock()
+            self.assertEqual(reconciler.run_pass()["observed"], RECOVERY_CHECKS)
+            self.assertEqual(github.get_commit_checks.call_count, RECOVERY_CHECKS + RECOVERY_COMMITS)
+            github.get_recent_first_parents.assert_called_once_with("main")
+        self.assertEqual({item for item, _ in api.posts}, {row["item_id"] for row in api.closed})
+        # Once main passes, every failure clears within one round of turns.
+        passing.add(later[0])
+        for _ in range(passes):
+            self.assertEqual(reconciler.run_pass()["errors"], [])
+        self.assertEqual({(row["deployment"]["state"], row["deployment"]["recovered_by"]) for row in api.closed},
+                         {("deployed", later[0])})
+        self.assertEqual(reconciler.run_pass()["observed"], 0)
+
+    def test_a_rate_limit_during_the_recovery_search_backs_off_and_is_logged(self):
+        api, github, passing, later = self.failed_deployments(8)
+        passing.add(later[0])
+        limited = GitHubError("list target branch commits", "GitHub returned HTTP 429", 429, retry_after_seconds=300)
+        github.get_recent_first_parents.side_effect = limited
+        reconciler = self.reconciler(api)
+        result = reconciler.run_pass()
+        # The known failure is still reported, and nothing else is read for the repository.
+        (item, body), = api.posts
+        self.assertEqual(body["deployment"]["state"], "failed")
+        self.assertEqual(result["errors"], [f"{item}: {limited}"])
+        self.assertEqual(reconciler.backoff["repo"], self.now + 300)
+        self.assertEqual(github.get_commit_checks.call_count, 1)
+        self.assertEqual(reconciler.run_pass(), {"observed": 0, "checked": 0, "errors": []})
+        # After the backoff, the failures that lost their turn go before the one already read.
+        github.get_recent_first_parents.side_effect = None
+        self.now += 301
+        api.posts.clear()
+        self.assertEqual(reconciler.run_pass()["errors"], [])
+        self.assertEqual(len(api.posts), RECOVERY_CHECKS)
+        self.assertNotIn(item, [posted for posted, _ in api.posts])
+        reconciler.run_pass()
+        self.assertEqual({row["deployment"]["state"] for row in api.closed}, {"deployed"})
 
     def test_invalid_deployment_configuration_is_explicit(self):
         for value in ("", " ", 7, "x" * 256):
