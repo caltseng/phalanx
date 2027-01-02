@@ -354,7 +354,7 @@ body { margin: 0; }
 .runtime-icon img { display: block; width: 16px; height: 16px; }
 .captain-helmet .mark-captain, .machine-marker { color: var(--identity-color); }
 /* Statically positioned so the title cell's overflow does not clip it; the margins place it below the helmet. */
-.item-captain .captain-helmet:focus-visible::after {
+.item-captain .captain-helmet:not(.tooltip-dismissed):focus-visible::after {
   content: attr(data-tooltip); position: absolute; z-index: 5; margin: 3.6rem 0 0 4.5rem; padding: .1rem .5rem;
   border: 1px solid var(--line-strong); border-radius: 4px; background: var(--surface); color: var(--ink); font-size: 12px;
 }
@@ -435,7 +435,7 @@ body { margin: 0; }
 .captains .stat { font-variant-numeric: tabular-nums; }
 .captains .captain-name { display: flex; padding-block: .2rem; }
 @media (760px < width <= 1100px) {
-  .captains .line { grid-template-columns: 1rem minmax(16.5rem, 1.5fr) 11rem 6.5rem 7.5rem minmax(0, 2fr); column-gap: .5rem; }
+  .captains .line { grid-template-columns: 1rem minmax(16.5rem, 1.5fr) 11.5rem 6.5rem 8.5rem minmax(0, 2fr); column-gap: .5rem; }
 }
 
 /* Inline detail: keeps the row in place. */

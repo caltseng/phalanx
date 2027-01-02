@@ -410,7 +410,7 @@
       sessionLink: sessionLink(null), runtime: "codex", machineName: "workstation", ...values });
     const rows = [
       open(colliding[0], { wakeCount: 12345, compactionCount: 128, focus: ["item-run"] }),
-      open(colliding[1], { live: false, stale: true, heartbeatAt: minutesBeforeClose(59), wakeCount: 7 }),
+      open(colliding[1], { live: false, stale: true, heartbeatAt: minutesBeforeClose(23 * 60 + 58), wakeCount: 7 }),
       open(colliding[2], { state: "ending", handoffNote: "Handing off", compactionCount: 0 }),
       { ...open("ended-row", { compactionCount: 3 }), state: "ended", live: false }
     ];
@@ -432,7 +432,12 @@
       const lefts = cells.map(cell => cell.getBoundingClientRect().left);
       assert(cells.length > 1 && Math.max(...lefts) - Math.min(...lefts) < 1,
         "Captain " + name + " lines up at " + innerWidth + "px: " + lefts.join(", "));
-      if (name !== "focus") assert(cells.every(cell => cell.scrollWidth <= cell.clientWidth),
+      // scrollWidth rounds, which hides a clip of less than a pixel that still draws an ellipsis.
+      if (name !== "focus") assert(cells.every(cell => {
+        const text = document.createRange();
+        text.selectNodeContents(cell);
+        return text.getBoundingClientRect().width <= cell.getBoundingClientRect().width;
+      }),
         "Captain " + name + " is not cut off at " + innerWidth + "px");
     }
     assert(lines.every(line => {
@@ -452,6 +457,8 @@
     assert(document.activeElement === assigned && tooltip.content === '"Captain ' + colliding[0].slice(0, 8) + '"' &&
       assigned.title.includes(colliding[0].slice(0, 8)),
     "A work-row helmet reveals the short ID on focus and hover, even without a session link");
+    assigned.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    assert(getComputedStyle(assigned, "::after").content === "none", "Escape dismisses the helmet's focus tooltip");
     priorFocus.focus({ preventScroll: true });
 
     // A second copy of the module stands in for another tab or a reload.
