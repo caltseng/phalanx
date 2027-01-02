@@ -1,7 +1,7 @@
 package sqlstore
 
 import (
-	"strconv"
+	"regexp"
 	"strings"
 
 	"github.com/caltseng/phalanx/server/internal/storage"
@@ -209,29 +209,36 @@ func (tx *Tx) ScoutIntakeItems(keys, repositoryID string) (map[string]string, er
 	return result, rows.Err()
 }
 
-// HistoricalIssueItems returns items whose stored request names the issue, not one whose number
-// only starts with the same digits. A request is a JSON object, so a character always follows.
-func (tx *Tx) HistoricalIssueItems(repositoryID, repository string, number int64) ([]storage.HistoricalIssueItem, error) {
-	name, text := strings.ToLower(repository), strconv.FormatInt(number, 10)
-	// Requests are stored as canonical JSON; text inside a string would have escaped quotes.
-	source := `"source_issue":{"number":` + text + `,"repository":"` + name + `"}`
-	// GitHub names hold only letters, digits, "-", "_" and ".", so this reads alike as GLOB and regex.
-	pattern := strings.ReplaceAll("https://github.com/"+name+"/issues/"+text, ".", "[.]") + "[^0-9]"
+// HistoricalIssueItems returns, by issue number and oldest first, the items whose stored request
+// names an issue of the GitHub repository. It reads the history once, whatever the number of issues.
+func (tx *Tx) HistoricalIssueItems(repositoryID, repository string) (map[string][]storage.HistoricalIssueItem, error) {
+	name := strings.ToLower(repository)
+	// Requests are stored as canonical JSON: ASCII only, with quotes inside a string escaped.
+	url, source := "https://github.com/"+name+"/issues/", `,"repository":"`+name+`"}`
+	named, err := regexp.Compile(regexp.QuoteMeta(url) + `([0-9]+)|"source_issue":\{"number":([0-9]+)` + regexp.QuoteMeta(source))
+	if err != nil {
+		return nil, err
+	}
 	rows, err := tx.conn.QueryContext(tx.ctx, `SELECT id,request_json FROM work_items
-		WHERE repository_id=? AND (`+tx.sql(`lower(request_json) GLOB '*'||?||'*' OR instr(lower(request_json),?)>0`,
-		`lower(request_json COLLATE "C") ~ convert_from(?,'UTF8') OR position(convert_from(?,'UTF8') IN lower(request_json COLLATE "C"))>0`)+`)
-		ORDER BY created_at,id`, repositoryID, pattern, source)
+		WHERE repository_id=? AND (`+tx.sql(`instr(lower(request_json),?)>0 OR instr(lower(request_json),?)>0`,
+		`position(convert_from(?,'UTF8') IN lower(request_json COLLATE "C"))>0 OR position(convert_from(?,'UTF8') IN lower(request_json COLLATE "C"))>0`)+`)
+		ORDER BY created_at,id`, repositoryID, url, source)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	result := []storage.HistoricalIssueItem{}
+	result := map[string][]storage.HistoricalIssueItem{}
 	for rows.Next() {
 		var row storage.HistoricalIssueItem
 		if err := rows.Scan(&row.ID, &row.Request); err != nil {
 			return nil, err
 		}
-		result = append(result, row)
+		for _, match := range named.FindAllStringSubmatch(strings.ToLower(row.Request), -1) {
+			number := match[1] + match[2]
+			if items := result[number]; len(items) == 0 || items[len(items)-1].ID != row.ID {
+				result[number] = append(items, row)
+			}
+		}
 	}
 	return result, rows.Err()
 }

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"testing"
 
@@ -187,4 +188,67 @@ func TestFullScoutPageBoundsEachTransactionAndKeepsItsCursor(t *testing.T) {
 		}
 	}
 	t.Logf("100 new issues: %d statements in transactions of %v", total, store.transactions)
+}
+
+// historyStore counts how often a transaction reads the repository's item history.
+type historyStore struct {
+	storage.Store
+	reads []int // one entry per transaction
+}
+
+type historyTx struct {
+	storage.Tx
+	store *historyStore
+}
+
+func (tx historyTx) HistoricalIssueItems(repositoryID, repository string) (map[string][]storage.HistoricalIssueItem, error) {
+	tx.store.reads[len(tx.store.reads)-1]++
+	return tx.Tx.HistoricalIssueItems(repositoryID, repository)
+}
+
+func (s *historyStore) counted(perform func(storage.Tx) error) func(storage.Tx) error {
+	s.reads = append(s.reads, 0)
+	return func(tx storage.Tx) error { return perform(historyTx{tx, s}) }
+}
+
+func (s *historyStore) Read(ctx context.Context, read func(storage.Tx) error) error {
+	return s.Store.Read(ctx, s.counted(read))
+}
+
+func (s *historyStore) Write(ctx context.Context, write func(storage.Tx) error) error {
+	return s.Store.Write(ctx, s.counted(write))
+}
+
+func TestScoutReadsItemHistoryOncePerTransaction(t *testing.T) {
+	app, _ := scoutStore(t)
+	ctx := context.Background()
+	raw, err := app.ClaimScout(ctx, contract.ScoutClaim{CaptainID: "captain"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	claim := decodeScoutClaim(t, raw)
+	store := &historyStore{Store: app.Store}
+	app.Store = store
+	candidates := contract.ScoutCandidates{ClaimID: *claim.ClaimID, RepositoryID: "fixture"}
+	page := nativeScoutPage(claim)
+	issue := page.Issues[0]
+	page.Issues = nil
+	for number := 1; number <= 100; number++ {
+		issue.Number = json.Number(strconv.Itoa(number))
+		candidates.Numbers = append(candidates.Numbers, issue.Number)
+		page.Issues = append(page.Issues, issue)
+	}
+	if _, err := app.ScoutCandidates(ctx, claim.ID, candidates); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(store.reads, []int{1}) {
+		t.Fatal("candidates read the item history more than once", store.reads)
+	}
+	store.reads = nil
+	if _, err := app.ScoutPage(ctx, claim.ID, page); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(store.reads, []int{1, 1, 1, 1, 1}) {
+		t.Fatal("a page transaction read the item history more than once", store.reads)
+	}
 }

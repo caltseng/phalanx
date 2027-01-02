@@ -68,21 +68,25 @@ func TestSharedQueriesPreserveStorageContract(t *testing.T) {
 					"link-70":   `{"context_links":["https://github.com/example/repo/issues/70"],"goal":"ALPHA"}`,
 					"link-700":  `{"goal":"https://github.com/example/repo/issues/700"}`,
 					"source-70": `{"goal":"ALPHA","source_issue":{"number":70,"repository":"example/repo"}}`,
+					"other":     `{"goal":"https://github.com/example/repo-two/issues/7","source_issue":{"number":7,"repository":"example/repo-two"}}`,
 				} {
 					if err := tx.InsertItem(storage.Item{ID: id, RepositoryID: "repo", Request: request, CreatedAt: testdb.QueryTime}); err != nil {
 						return err
 					}
 				}
-				rows, err := tx.HistoricalIssueItems("repo", "Example/Repo", 7)
+				history, err := tx.HistoricalIssueItems("repo", "Example/Repo")
 				if err != nil {
 					return err
 				}
-				ids := []string{}
-				for _, row := range rows {
-					ids = append(ids, row.ID)
+				ids := map[string][]string{}
+				for number, rows := range history {
+					for _, row := range rows {
+						ids[number] = append(ids[number], row.ID)
+					}
 				}
-				if !slices.Equal(ids, []string{"bare-7", "note-7", "source-7"}) {
-					t.Fatal("issue 7 history read the wrong items", ids)
+				if want := map[string][]string{"7": {"bare-7", "note-7", "source-7"}, "70": {"link-70", "note-7", "source-70"},
+					"700": {"link-700"}}; !reflect.DeepEqual(ids, want) {
+					t.Fatal("issue history read the wrong items", ids)
 				}
 				for number, id := range map[int64]string{7: "source-7", 8: "source-70", 9: "bare-7"} {
 					if err := tx.RecordScoutSource(storage.ScoutSource{RepositoryID: "repo", Number: number,
