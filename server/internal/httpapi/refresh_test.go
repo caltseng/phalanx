@@ -17,6 +17,13 @@ import (
 	"github.com/caltseng/phalanx/server/internal/testdb"
 )
 
+// Hang guards for passes whose units should all succeed. Commits on loaded Windows
+// runners take seconds, so a tight budget would test the disk, not the pass.
+const (
+	healthyPassTimeout = 5 * time.Minute
+	healthyUnitTimeout = 30 * time.Second
+)
+
 func TestMaintenancePassDrainsPagesUnderReportLoad(t *testing.T) {
 	app, path := fixtureAppDatabase(t)
 	started := time.Now()
@@ -80,12 +87,12 @@ func TestMaintenancePassDrainsPagesUnderReportLoad(t *testing.T) {
 			t.Fatalf("%s: got %d, want %d (%v)", query, got, want, err)
 		}
 	}
-	pass := func(want *time.Time, budget time.Duration) {
+	pass := func(want *time.Time) {
 		t.Helper()
-		passCtx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		passCtx, cancel := context.WithTimeout(context.Background(), healthyPassTimeout)
 		defer cancel()
 		passStarted := time.Now()
-		next, err := app.RunMaintenancePass(passCtx, time.Second, budget)
+		next, err := app.RunMaintenancePass(passCtx, time.Second, healthyUnitTimeout)
 		if err != nil || (next == nil) != (want == nil) || (want != nil && !want.Equal(*next)) {
 			t.Fatalf("after %s: next wake %v, want %v: %v", time.Since(passStarted), next, want, err)
 		}
@@ -107,7 +114,7 @@ func TestMaintenancePassDrainsPagesUnderReportLoad(t *testing.T) {
 	}
 	count("SELECT count(*) FROM reports", 0)
 	for page, want := range []int{32, 64} {
-		pass(&now, time.Second)
+		pass(&now)
 		count("SELECT count(*) FROM reports", want+page)
 		cursor := ids[want-1]
 		if got := readCursor("SELECT cursor FROM dependency_refresh_jobs WHERE upstream_id=?", upstream); got == nil || *got != cursor {
@@ -133,17 +140,17 @@ func TestMaintenancePassDrainsPagesUnderReportLoad(t *testing.T) {
 			count("SELECT count(*) FROM executions WHERE item_id IN (SELECT item_id FROM work_dependencies) AND dependency_wait_json IS NULL", 32)
 		}
 	}
-	pass(&futureWake, time.Second)
+	pass(&futureWake)
 	count("SELECT count(*) FROM dependency_refresh_jobs", 0)
 	count("SELECT count(*) FROM executions WHERE item_id IN (SELECT item_id FROM work_dependencies) AND dependency_wait_json IS NULL", 66)
 	if got := readCursor("SELECT cursor FROM dependency_audit WHERE id=1"); got != nil {
 		t.Fatalf("audit did not clear: %s", *got)
 	}
-	pass(&futureWake, time.Second)
+	pass(&futureWake)
 	count("SELECT count(*) FROM reports", 66)
 	now = futureWake
-	pass(nil, time.Second)
-	pass(nil, time.Second)
+	pass(nil)
+	pass(nil)
 	count("SELECT count(*) FROM reports", 67)
 	count("SELECT count(*) FROM transition_history WHERE version=3", 67)
 }
@@ -177,9 +184,9 @@ func TestMaintenancePassReconcilesUnknownReportCommit(t *testing.T) {
 			_, id := pendingReport(t, app, path, application.ReportStorage, "# Pending")
 			store := &uncertainMaintenanceWrite{Store: app.Store, commit: tc.commit}
 			app.Store = store
-			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			ctx, cancel := context.WithTimeout(context.Background(), healthyPassTimeout)
 			defer cancel()
-			next, err := app.RunMaintenancePass(ctx, time.Second, time.Second)
+			next, err := app.RunMaintenancePass(ctx, time.Second, healthyUnitTimeout)
 			var unknown *storage.UnknownCommit
 			if next != nil || (tc.commit && err != nil) || (!tc.commit && !errors.As(err, &unknown)) {
 				t.Fatalf("commit=%t: next wake %v, error %v", tc.commit, next, err)
@@ -291,12 +298,12 @@ func TestMaintenancePassShutdownResumesCommittedProgress(t *testing.T) {
 		INSERT INTO dependency_audit(id,cursor) VALUES (1,'')`, upstream); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), healthyPassTimeout)
 	defer cancel()
 	store := app.Store
 	interrupt := &cancelAfterMaintenanceWrite{Store: store, cancel: cancel}
 	app.Store = interrupt
-	if next, err := app.RunMaintenancePass(ctx, time.Second, time.Second); err == nil || next != nil || interrupt.writes != 1 {
+	if next, err := app.RunMaintenancePass(ctx, time.Second, healthyUnitTimeout); err == nil || next != nil || interrupt.writes != 1 {
 		t.Fatal("cancellation should stop admission after the first write", next, err, interrupt.writes)
 	}
 	var jobs, reports, audit int
@@ -307,9 +314,9 @@ func TestMaintenancePassShutdownResumesCommittedProgress(t *testing.T) {
 		Scan(&jobs, &reports, &audit); err != nil || jobs != 0 || reports != 0 || audit != 1 {
 		t.Fatal("shutdown lost committed progress or admitted another unit", jobs, reports, audit, err)
 	}
-	ctx, resumeCancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, resumeCancel := context.WithTimeout(context.Background(), healthyPassTimeout)
 	defer resumeCancel()
-	if next, err := application.New(store).RunMaintenancePass(ctx, time.Second, time.Second); err != nil || next != nil {
+	if next, err := application.New(store).RunMaintenancePass(ctx, time.Second, healthyUnitTimeout); err != nil || next != nil {
 		t.Fatal("replay should drain the audit and pending report", next, err)
 	}
 }

@@ -7,7 +7,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
-from time import sleep
+from time import monotonic, sleep
 
 from .file_lock import try_file_lock
 from .json_utils import write_json
@@ -71,22 +71,72 @@ def timestamp(value):
     raise ValueError("Expected an ISO 8601 timestamp with a timezone")
 
 
-def windows_task_result(name):
+def holder_description(state):
+    try:
+        receipt = json.loads((state / RECEIPT).read_text(encoding="utf-8"))
+        return f"Last recorded holder: PID {receipt['pid']}, client revision {receipt['client']['fingerprint']}."
+    except (OSError, ValueError, TypeError, KeyError):
+        return "No holder PID or client revision has been recorded."
+
+
+def windows_task_command(name, command):
     if os.name != "nt":
         raise ValueError("--windows-task is only supported on Windows")
-    command = (
-        "$ErrorActionPreference='Stop'; "
-        "$task = @(Get-ScheduledTaskInfo -TaskName $env:PHX_STATUS_TASK); "
-        "if ($task.Count -ne 1) { throw 'Expected exactly one scheduled task' }; "
-        "[Console]::WriteLine($task[0].LastTaskResult)"
-    )
-    # The scheduler query does not need access to Phalanx credentials.
+    # Scheduler commands do not need access to Phalanx credentials.
     env = {key: value for key, value in os.environ.items() if not key.upper().startswith("PHALANX_")}
     env["PHX_STATUS_TASK"] = name
-    result = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command],
-                            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=15, env=env,
-                            check=True)
-    return int(result.stdout.strip()) & 0xFFFFFFFF
+    script = (
+        "$ErrorActionPreference='Stop'; "
+        "$tasks = @(Get-ScheduledTask -TaskName $env:PHX_STATUS_TASK | "
+        "Where-Object { $_.TaskName -eq $env:PHX_STATUS_TASK }); "
+        "if ($tasks.Count -ne 1) { throw 'Expected exactly one scheduled task' }; "
+        "$task = $tasks[0]; " + command
+    )
+    try:
+        result = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
+                                stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=15, env=env,
+                                check=False)
+    except subprocess.TimeoutExpired as error:
+        raise OSError(f"Scheduled task {name!r} did not respond within 15 seconds") from error
+    if result.returncode:
+        raise OSError(f"Scheduled task {name!r}: {result.stderr.strip() or result.returncode}")
+    return result.stdout.strip()
+
+
+def windows_task_result(name):
+    return int(windows_task_command(
+        name, "[Console]::WriteLine(($task | Get-ScheduledTaskInfo).LastTaskResult)")) & 0xFFFFFFFF
+
+
+def restart_windows_task(state, name):
+    if os.name != "nt":
+        raise ValueError("--restart is only supported on Windows")
+    from .windows_reconciler import close, receipt_process, wait
+
+    state.mkdir(parents=True, exist_ok=True)
+    with try_file_lock(state / STATE_LOCK) as unlocked:
+        old_process = None if unlocked else receipt_process(state / RECEIPT)
+        if not unlocked and old_process is None:
+            raise ValueError(f"Cannot verify the running reconciler. {holder_description(state)}")
+    try:
+        cutoff = datetime.now(UTC)
+        windows_task_command(name, "if ($task.State -eq 'Running') { $task | Stop-ScheduledTask }")
+        if old_process and wait(old_process, 15000) != 0:
+            raise ValueError(f"The old reconciler did not exit. {holder_description(state)}")
+        with try_file_lock(state / STATE_LOCK) as unlocked:
+            if not unlocked:
+                raise ValueError(f"The reconciler state lock is still held. {holder_description(state)}")
+        windows_task_command(name, "$task | Start-ScheduledTask")
+    finally:
+        if old_process:
+            close(old_process)
+
+    deadline = monotonic() + 120
+    while True:
+        status = reconcile_status(state, since=cutoff)
+        if status["ok"] or monotonic() >= deadline:
+            return reconcile_status(state, since=cutoff, windows_task=name)
+        sleep(0.5)
 
 
 def reconcile_status(state, *, since=None, windows_task=None):
