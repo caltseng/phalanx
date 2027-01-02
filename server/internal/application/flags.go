@@ -467,7 +467,7 @@ func sessionFlags(tx storage.Tx, rows []storage.FlagWriter, now time.Time, curre
 		return false
 	}
 	for _, captain := range current.AllCaptains {
-		if captain.State == "ending" {
+		if handingOff(captain) {
 			successors["phx captain "+firstRunes(captain.ID, 8)] = true
 		}
 	}
@@ -729,6 +729,9 @@ func executionFlags(tx storage.Tx, now time.Time, executionID string, snapshot *
 	}
 	if executionID == "" {
 		if err := appendFlags(captainStaleFlags(current)); err != nil {
+			return nil, err
+		}
+		if err := appendFlags(successorFlags(tx, now, current)); err != nil {
 			return nil, err
 		}
 		if err := appendFlags(idleCaptainFlags(tx, now, current)); err != nil {

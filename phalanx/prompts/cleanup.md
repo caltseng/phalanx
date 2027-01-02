@@ -180,7 +180,7 @@ live writers and blockers, not a reason to spin. Never resume dispatch or coordi
 
 ### Predecessor cleanup
 
-On the successor's first wake, after capacity fill, run `phx shift cleanup-handoff --captain <your ID>`.
+On the successor's first wake off trial, after capacity fill, run `phx shift cleanup-handoff --captain <your ID>`.
 This reads the persisted lineage, exact creator sessions and pending writer/receipt records.
 Follow `next_lineage_anchor` on later bounded passes until caught up; do not re-send unchanged blockers.
 The rolling writer window is not proof of complete native inventory. When pending work exceeds

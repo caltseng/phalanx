@@ -19,6 +19,7 @@ from .charter import ShiftError, load_config
 from .file_lock import wait_file_lock
 from .json_utils import write_json
 from .session_links import PREFIX
+from .shift import STOP_NOTE, successor_status
 from .tool_path import find_tool
 
 # Settings that name another runtime's workspace, client or provider account.
@@ -28,8 +29,6 @@ WINDOWS_TERMINAL = ["cmd", "/c", "start", ""]
 # The keeper's allowance for a successor that was launched but has not registered yet. The keeper also
 # gives a closed session this long, so it never races someone who is reopening it.
 HANDOFF_SECONDS = 10 * 60
-# The first wake follows registration; the second shows that the successor's own schedule works.
-SUCCESSOR_WAKES = 2
 APP_BACKGROUND = ("Phalanx is a work queue. This session succeeds the Phalanx Captain that is ending its shift; "
                   "the file named in the task holds its full instructions.")
 HEADLESS = {"-p", "--print", "--bg", "--background"}
@@ -164,13 +163,13 @@ def _seconds_since(stamp):
 def _stopped(row, charter_revision):
     """Whether this Captain left on an owner stop that the current charter still upholds."""
     return bool(row and row["state"] != "active" and row["charter_revision"] == charter_revision
-                and (row["handoff_note"] or "").startswith("Stop condition met:"))
+                and (row["handoff_note"] or "").startswith(STOP_NOTE))
 
 
 def _unless_parent_is_back(parent):
     # A crashed Captain can look live until its declared wake passes, so only a newer heartbeat counts.
     return (f"First run `phx shift status --captain {parent}`. If it already has a successor, or is `active` with a "
-            f"`heartbeat_at` later than {datetime.now(UTC).isoformat()}, don't register: stop and tell the owner.")
+            f"`heartbeat_at` later than {datetime.now(UTC).isoformat()} and no `handoff_note`, don't register: stop and tell the owner.")
 
 
 def _kickoff(command, session_id, parent):
@@ -189,14 +188,15 @@ def _handoff_kickoff(kickoff, session_id):
     identity = (f"Your native session ID is {session_id}." if session_id
                 else "Your native session ID is the value of CLAUDE_CODE_SESSION_ID.")
     return (f"{identity} Before you register, schedule your own wakes with a recurring `CronCreate` task "
-            "(`*/5 * * * *`). Your predecessor stays on shift until your second wake is recorded.\n\n"
+            "(`*/5 * * * *`).\n\n"
             + (kickoff.replace("<your native session ID>", session_id) if session_id else kickoff))
 
 
 def _resume_text(command, parent=None):
     lineage = f", and register with `--parent {parent}`. {_unless_parent_is_back(parent)}" if parent else "."
     return (f"This Phalanx Captain session was resumed. In this chat, `phx shift` means `{command}`. Run "
-            "`phx shift status` first. If your registration has ended or has a successor, stop and tell the owner. "
+            "`phx shift status` first. If your registration has ended, or has a successor and no `handoff_note`, stop and "
+            "tell the owner. "
             f"If you never registered, follow First wake in `phx shift prompt captain`{lineage} If you did register, keep your "
             "registration and don't run `phx shift start` again. Then check `CronList`, recreate your recurring "
             "wake only if it is missing, and run your wake now. If you are `ending`, finish *Ending a shift*.\n")
@@ -257,25 +257,12 @@ def _offer_app_start(config_path, record, text, title):
                     "--refused and its exact text."}
 
 
-def _successor_status(api, predecessor):
-    """Say whether the registered successor is waking on its own, so its predecessor may end."""
-    rows = [row for row in (api(f"/v1/captains/{_q(successor)}") for successor in predecessor["successors"])
-            if row["state"] != "ended"]
-    if len(rows) != 1:
-        return {"status": "ambiguous", "captain_ids": predecessor["successors"],
-                "next": "There isn't exactly one open successor. Reconcile them before ending; nothing was started."}
-    row, = rows
-    ready = row["state"] == "active" and row["live"] and row["wake_count"] >= SUCCESSOR_WAKES
-    return {"status": "ready" if ready else "registered", "captain_id": row["id"], "state": row["state"],
-            "live": row["live"], "wake_count": row["wake_count"],
-            "next": "The successor is registered and waking on its own. Finish ending this shift." if ready else
-                    "The successor has not recorded its second wake yet. Keep your own wakes, don't end, and rerun on "
-                    "your next one. If it isn't progressing, look for a prompt in its session."}
-
-
 def _came_back(row, record):
-    """Whether the Captain that this recorded start replaces is coordinating again."""
-    if row["state"] != "active":
+    """Whether the Captain that this recorded start replaces is coordinating again.
+
+    One with a handoff note never left: it stays on shift while this start is on trial.
+    """
+    if row["state"] != "active" or row["handoff_note"]:
         return False
     session_id = row["session_ref"].removeprefix(PREFIX[claude_code.RUNTIME]).lower()
     return (_client(session_id)[0] == "running"
@@ -335,8 +322,8 @@ def _keep_app(api, config, record_path, record, registered, rows, charter_revisi
             found["app_link"] = link
 
     message = (f"Check `phx shift status --captain {captain_id}` using this session's shift config. "
-               "If the API is unavailable, the shift has ended, an owner stop applies, a successor exists, "
-               "or you're waiting for approval or already working, stop this recovery turn. Otherwise keep "
+               "If the API is unavailable, the shift has ended, an owner stop applies, a successor exists while you have no "
+               "`handoff_note`, or you're waiting for approval or already working, stop this recovery turn. Otherwise keep "
                "this Captain registration and its writer bindings. Check CronList, restore the recurring "
                "wake only if missing, and run the wake now. If ending, finish the existing handoff.")
     if (app_session and app_refused is None and captain_id not in notices
@@ -407,8 +394,8 @@ def _open_captain(api, config, config_path, command, cwd, resume, restart, keepe
         parent, kickoff, title = handoff["captain"]["id"], handoff["kickoff"], handoff["session_name"]
         predecessor = api(f"/v1/captains/{_q(parent)}")
         if predecessor["successors"]:
-            return _successor_status(api, predecessor)
-        if predecessor["state"] == "active":
+            return successor_status(api, predecessor)
+        if predecessor["state"] == "active" and not predecessor["handoff_note"]:
             raise ShiftError(f"Captain {parent} is still active; run `shift handoff` before starting its successor")
         if not record or record.get("parent") != parent:
             if refused:

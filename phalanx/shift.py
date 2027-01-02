@@ -46,6 +46,13 @@ TRIGGER_PR = re.compile(
     r"|#([1-9][0-9]{0,9})\b")
 PERIODIC_AUDIT_SECONDS = 30 * 60
 QUESTION_ESCALATION_SECONDS = 24 * 60 * 60
+# The first wake follows registration; the second shows that the first one's turn finished and that the
+# successor's own schedule works. The server's successorWakes matches this.
+SUCCESSOR_WAKES = 2
+# A handoff note that starts with this records an owner stop, so nobody succeeds the Captain.
+STOP_NOTE = "Stop condition met:"
+# The server's limit for a Captain's launch_blocker.
+BLOCKER_LIMIT = 512
 # A launch's staged intent. It becomes the live credential once the server accepts its nonce.
 PENDING = "phalanx-writer.pending.json"
 # Serializes staging, registration and promotion of that credential across local Captains.
@@ -72,11 +79,37 @@ def shift_bounds(captain, charter, now=None):
 def runtime_readiness(config):
     if not config or config.get("workspace_read_only"):
         return {}
+    readiness = {}
     if config.get("runtime") == claude_code.RUNTIME:
-        return claude_readiness.readiness(config)
-    if config.get("runtime") == "codex":
-        return codex_threads.readiness(**codex_endpoint(config))
-    return {}
+        readiness = claude_readiness.readiness(config)
+    elif config.get("runtime") == "codex":
+        readiness = codex_threads.readiness(**codex_endpoint(config))
+    denied = write_access_blocker(config["worktrees"])
+    if denied is None:
+        return readiness
+    # Missing access often breaks the runtime check too, so report both and never just one.
+    blockers = [denied, *([readiness["blocker"]] if readiness.get("blocker") else [])]
+    return {**readiness, "muster_folder": "not_writable", "blockers": blockers,
+            "blocker": " ".join(blockers)[:BLOCKER_LIMIT]}
+
+
+def write_access_blocker(worktrees):
+    """Say why this session can't write to the muster folder's worktrees directory, or None if it can.
+
+    Only a real write shows what a sandbox allows, on every OS: permission bits and `os.access` don't.
+    """
+    folder = Path(worktrees).absolute()
+    while not folder.exists() and folder != folder.parent:
+        folder = folder.parent
+    probe = folder / f".phalanx-write-check-{secrets.token_hex(8)}"
+    try:
+        with probe.open("xb"):
+            pass
+        probe.unlink()
+    except OSError as error:
+        return (f"Missing write access: this session cannot write to the muster folder {str(folder)[:120]} "
+                f"({error.strerror or type(error).__name__}). The owner must give it that access.")
+    return None
 
 
 def pickup_scope(api, charter, config=None, *, remotes=None, readiness=None):
@@ -593,7 +626,7 @@ def _read_only_receipt(api, config, captain_id, item_id, replaces):
 
 def _launch_readiness(api, config, charter, captain):
     readiness = runtime_readiness(config)
-    if readiness and readiness["blocker"] != captain["pickup"].get("launch_blocker"):
+    if readiness.get("blocker") != captain["pickup"].get("launch_blocker"):
         heartbeat(api, charter, captain["id"], config=config, current=captain, include_launch=False,
                   readiness=readiness)
     return readiness
@@ -797,6 +830,8 @@ def next_wake(api, charter, captain, now=None, *, items=None, flags=None):
         signals.append("stranded prerequisites require repair")
     if captain["state"] != "active":
         signals.append(f"Captain is {captain['state']}")
+    elif captain.get("handoff_note") or captain.get("successors"):
+        signals.append("successor handoff pending")
     open_writers = [item["writer"] for item in items
                     if item["writer"] and item["writer"]["state"] != "ended"]
     if any(not writer.get("confirmed_at") and writer.get("created_at")
@@ -909,6 +944,9 @@ def wake(api, charter, captain_id, *, config):
     workflow = prompt("captain")
     instructions = prompt("wake")
     current = api(f"/v1/captains/{_q(captain_id)}")
+    predecessor = trial_predecessor(api, current)
+    if predecessor is not None:
+        return _trial_wake(api, charter, current, predecessor, config)
     items, _ = _open_executions(api)
     flags = api("/v1/flags")["flags"]
     upcoming = next_wake(api, charter, current, items=items, flags=flags)
@@ -917,6 +955,8 @@ def wake(api, charter, captain_id, *, config):
                        next_wake_seconds=upcoming["step_seconds"], include_launch=False, remotes=remotes)
     captain = result["captain"]
     result["next_wake"] = upcoming
+    if captain["state"] == "active" and captain["successors"]:
+        result["successor"] = successor_status(api, captain)
     result["shift"] = shift_bounds(captain, charter, datetime.fromisoformat(captain["heartbeat_at"]))
     result["instructions"] = instructions
     result["reinforcement"] = {**captain["reinforcement"]}
@@ -964,26 +1004,89 @@ def wake(api, charter, captain_id, *, config):
     return result
 
 
+def trial_predecessor(api, captain):
+    """Return the predecessor that still coordinates, or None once this Captain may coordinate itself."""
+    if captain["state"] != "active" or not captain.get("parent_id"):
+        return None
+    try:
+        parent = api(f"/v1/captains/{_q(captain['parent_id'])}")
+    except APIError as error:
+        if error.status == 404:  # Its registration was removed after it ended.
+            return None
+        raise
+    return parent if parent["state"] == "active" and parent["live"] else None
+
+
+def _trial_wake(api, charter, current, predecessor, config):
+    """Record one wake and this session's readiness, and nothing that its predecessor still covers."""
+    result = heartbeat(api, charter, current["id"], wake=True, config=config, current=current,
+                       next_wake_seconds=WAKE_STEPS_SECONDS[0], include_launch=False)
+    captain = result["captain"]
+    return {**result, "launch_deficit": 0,
+            "next_wake": {"seconds": WAKE_STEPS_SECONDS[0], "minutes": WAKE_STEPS_SECONDS[0] // 60,
+                          "reason": "proving this successor can work"},
+            "handoff_trial": {
+                "predecessor_id": predecessor["id"], "wake_count": captain["wake_count"],
+                "required_wakes": SUCCESSOR_WAKES, "blocker": captain["pickup"].get("launch_blocker"),
+                "next": "End this turn now. Your predecessor is still on shift and covers all work: don't launch, "
+                        "reconcile, message writers, clean up or answer anything. Keep your scheduled wakes; a later "
+                        "wake returns the full status once you are the Captain on shift."}}
+
+
+def successor_status(api, captain):
+    """Say whether this Captain's successor has proved that it can work, so this Captain may leave.
+
+    The server's `successor_blocked` flag applies the same rule and tells the owner once if it takes too long.
+    """
+    if not captain["successors"]:
+        return {"status": "none", "next": "No successor has registered. Create one only if you haven't already; "
+                                          "stay on shift and keep covering work."}
+    rows = [row for row in (api(f"/v1/captains/{_q(successor)}") for successor in captain["successors"])
+            if row["state"] != "ended"]
+    rows = [row for row in rows if row["live"]] or rows
+    if len(rows) != 1:
+        return {"status": "ambiguous", "captain_ids": captain["successors"],
+                "next": "There isn't exactly one open successor. Stay on shift, reconcile them and start no other."}
+    row, = rows
+    blockers = [row["pickup"]["launch_blocker"]] if row["pickup"].get("launch_blocker") else []
+    if row["pickup"].get("workspace_read_only") and not captain["pickup"].get("workspace_read_only"):
+        blockers.append("Missing write access: its workspace is read-only.")
+    ready = row["state"] == "active" and row["live"] and row["wake_count"] >= SUCCESSOR_WAKES and not blockers
+    return {"status": "ready" if ready else "blocked" if blockers else "registered", "captain_id": row["id"],
+            "state": row["state"], "live": row["live"], "wake_count": row["wake_count"], "blockers": blockers,
+            "next": "The successor is registered and waking on its own. Finish ending this shift." if ready else
+                    "The successor hasn't proved that it can work yet. Stay on shift, keep your own wakes and recheck "
+                    "on your next one. Never start another: after 30 minutes the owner is told what is wrong."}
+
+
 def handoff(api, charter, captain_id, note, command):
-    """Start ending this shift and say how to launch, or find, the successor Captain.
+    """Save the handoff, say how to launch or find the successor, and start ending once it has proved itself.
+
+    Until then this Captain stays active and covers the work, so a successor that can't work never
+    leaves the host without a Captain. A recorded stop ends at once, because nobody takes over.
 
     The server names the successor after this Captain, so a rerun after a lost reply finds the chat
     it already launched instead of starting a second one. The kickoff names `command`, the concrete
     `phx shift` command, because a new chat can't know which command printed it.
     """
-    ending = heartbeat(api, charter, captain_id, state="ending", handoff_note=note)
+    current = api(f"/v1/captains/{_q(captain_id)}")
+    successor = successor_status(api, current)
+    leaving = current["state"] != "active" or successor["status"] == "ready" or note.startswith(STOP_NOTE)
+    ending = heartbeat(api, charter, captain_id, state="ending" if leaving else "active", handoff_note=note)
     captain = ending["captain"]
     successors = [api(f"/v1/captains/{_q(successor)}") for successor in captain["successors"]]
     return {
         **ending,
         "open_intents": captain["open_intents"],
         "successors": successors,
+        "successor": successor,
         "session_name": captain["successor_name"],
         "session_name_identity": "Launch nonce derived from the predecessor, not the new Captain's ID",
         "off_shift_instructions": prompt("forwarding"),
         "kickoff": (f"You succeed predecessor Phalanx Captain {captain_id}; that is not your Captain ID. "
                     f"In this chat, `phx shift` means `{command}`. "
                     f"On your first wake, run "
-                    f"`phx shift start --session-ref <your native session ID> --parent {captain_id}`.\n\n"
+                    f"`phx shift start --session-ref <your native session ID> --parent {captain_id}`. "
+                    f"It stays on shift until you have recorded {SUCCESSOR_WAKES} wakes with no launch blocker.\n\n"
                     + prompt("captain")),
     }

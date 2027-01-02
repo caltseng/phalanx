@@ -188,7 +188,7 @@ Flags carry identity, reason, first-seen time and recovery, clearing when their 
 clears. Every flag names something someone must do: successful, still-running and
 self-resolving conditions show on the item instead. Flags are work for Captains and writers;
 they reach the owner only as `no_live_captain`, as steps to reopen a stopped Captain session,
-as `host_merge_authorization`, which only the owner can grant, or when a Captain
+as `host_merge_authorization`, which only the owner can grant, as `successor_blocked`, or when a Captain
 [escalates](#escalate-to-the-owner).
 
 `merge_outside_check_in_target`, `merge_after_execution_stopped`,
@@ -199,6 +199,7 @@ that already happened, so they stay open until a Captain or the owner
 | Flag | Condition / recovery |
 | --- | --- |
 | `captain_stale`, `no_live_captain` | Captain liveness/recovery follows the [continuity rules](direct-path.md#captain-shifts-and-handoff); [retire](#retiring-stale-captain-registrations) verified-lost stale Captains. |
+| `successor_blocked` | 30 minutes after a handoff began, no successor has [proved itself](#captain-succession). The retiring Captain stays on shift; the owner fixes the named access or prompt, or starts a successor that has it. |
 | `captain_idle_with_work` | Runnable unassigned work for 60 minutes with admission available, dispatch on and no deliberate hold; launch or refresh a justified hold. Before then, `shift wake` lists `launch_stalls`: items eligible for free capacity at both the Captain's previous and current wakes and still unlaunched, aged from readiness or the end of a withdrawn reservation. A pause, hold, dependency, full capacity or other exclusion at either wake restarts the two-wake count; the worktree root's `.phalanx-launch-observation.json` records each Captain's last observation. |
 | `pickup_blocked` | Unassigned work waiting 30 minutes on scope/authority or checkout/trust; a Captain follows the shared pickup reason/recovery; it is not a Captain-failure signal. |
 | `launch_unconfirmed` | Unconfirmed for ten minutes; recover the same reservation by full nonce as above. |
@@ -227,6 +228,26 @@ phx shift escalate --captain <id> --item <item> --execution <execution> --clear
 `--captain` must name a live Captain. `captain_id` in `/v1/flags` records who last escalated
 the problem. The escalation outlives that Captain's shift; each wake lists it until any live
 Captain confirms the owner acted and clears it. Ask questions through the writer instead.
+
+## Captain succession
+
+`shift handoff` saves the handoff and checks the successor; the retiring Captain reruns it each wake.
+
+- **Proof.** The retiring Captain stays `active`, and keeps covering work, until its successor is
+  live, reports no launch blocker, including missing write access to the muster folder, and has
+  recorded two wakes. The second wake shows that the first one's turn finished. The next
+  `shift handoff` then marks the retiring Captain `ending`.
+- **No overlap.** Until then the successor is on trial: its `shift wake` returns only
+  `handoff_trial`, and the server gives it no pickup, launches, item handoffs or owner routing.
+- **Lost predecessor.** If the retiring Captain goes stale, the trial ends and the successor takes over.
+- **No proof.** 30 minutes after the handoff began, `successor_blocked` names the reasons in Needs you
+  and goes to `notify_command` once. The retiring Captain stays on and starts no other successor. The
+  flag clears when the successor proves itself. If the owner starts another one instead, the live one counts.
+- **Owner stop.** A note that starts `Stop condition met:` ends the shift at once, without a successor.
+
+How a successor gets the access it needs depends on the runtime; see
+[Codex](codex-launch.md#give-a-successor-its-predecessors-access) and
+[Claude Code](claude-code.md#start-the-successor-at-shift-end).
 
 ## Retiring stale Captain registrations
 

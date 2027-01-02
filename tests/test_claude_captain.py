@@ -670,7 +670,8 @@ class ClaudeCaptainSessionTest(ShiftFixture, unittest.TestCase):
         self.assertNotEqual(started["session_id"], session_id)
         self.assertIn(f"--session-ref {started['session_id']} --parent {captain['id']}", self.kickoff())
         self.assertIn("# Phalanx Captain", self.kickoff())
-        # Retries and the keeper find that start.
+        # Retries and the keeper find that start, although the retiring Captain keeps waking on shift.
+        shift.heartbeat(self.api, self.charter, captain["id"], wake=True)
         self.assertEqual([self.open(handoff=handoff)["status"], self.open()["status"], self.keep()["status"]],
                          ["pending"] * 3)
         self.transcript(started["session_id"])
@@ -682,7 +683,8 @@ class ClaudeCaptainSessionTest(ShiftFixture, unittest.TestCase):
             self.assertEqual((checked["status"], checked["captain_id"], checked["wake_count"]),
                              (status, successor["id"], wakes))
         self.popen.assert_not_called()
-        self.assertEqual(self.api(f"/v1/captains/{captain['id']}")["state"], "ending")
+        self.assertEqual(self.api(f"/v1/captains/{captain['id']}")["state"], "active")
+        self.assertEqual(self.ending(captain)["captain"]["state"], "ending")
         self.assertEqual(self.api(f"/v1/captains/{successor['id']}")["parent_id"], captain["id"])
 
     def test_app_handoff_returns_one_start_and_falls_back_only_when_refused(self):

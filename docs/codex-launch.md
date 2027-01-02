@@ -46,6 +46,27 @@ A lock beside the shift config serializes overlapping launches until the kickoff
 Reconcile manually started threads without that marker before launching. The launcher does not
 install a wake: configure the returned thread's five-minute automation separately.
 
+### Give a successor its predecessor's access
+
+A successor never inherits its predecessor's sandbox or approval settings. `codex-captain` always
+starts it with the restricted settings above, and Phalanx never widens them. If the retiring Captain
+has more access, such as full access without approval prompts, **the owner must set it** on the new
+thread in the Codex app, or start the thread there with that access and the handoff's kickoff.
+The successor needs:
+
+- write access to the muster folder that holds `worktrees`, and to each mapped checkout's Git
+  directory. Passing the muster folder as `--cwd` covers what is inside it;
+- a connection to the [app-server](#durable-local-transport), whose default socket is under the
+  Codex home and so outside the workspace;
+- no step that waits for an approval. With `on-request`, an unanswered prompt stalls the turn and
+  every later wake.
+
+Each start, wake and launch checks the first two and reports them separately in
+`runtime_readiness`: `Missing write access` comes from a real write to the muster folder, on
+every OS, and the app-server reason from [readiness](#readiness-and-recovery). The
+[handoff rule](direct-sessions.md#captain-succession) keeps the predecessor on shift until both
+clear and the successor completes two wakes.
+
 Use `shift codex-rename --session ID --name NAME` to retry a reported naming error or apply
 an authorized rename.
 

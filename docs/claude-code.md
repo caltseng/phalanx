@@ -165,8 +165,8 @@ and recreate the task before it expires.
 Scribe shows the Captain as stale and raises `captain_stale` or `no_live_captain` once its
 heartbeat passes the [stale window](direct-path.md#captain-shifts-and-handoff). First rule out a
 [shared outage](../phalanx/prompts/captain.md#shared-apicontrol-plane-outages). Then run
-`phx shift status`: if this Captain has ended, or a successor or another live Captain exists, don't
-resume or wake it; the live Captain [retires](direct-sessions.md#retiring-stale-captain-registrations)
+`phx shift status`: if this Captain has ended, another live Captain exists, or it has a successor but no
+`handoff_note`, don't resume or wake it; the live Captain [retires](direct-sessions.md#retiring-stale-captain-registrations)
 a stale registration. If status can't be read, retry before resuming. Otherwise find the Captain's
 terminal:
 
@@ -195,13 +195,14 @@ same command on each wake; reruns find that start and never open another.
 
 | `captain.status` | What the ending Captain does |
 | --- | --- |
-| `starting`, `pending`, `running`, `unregistered` | Keep its own wakes and stay `ending`. Answer any prompt in the new terminal |
-| `registered` | The successor is registered but hasn't recorded two wakes. Keep waiting |
-| `ready` | The successor is live and has recorded two wakes. End the shift |
-| `ambiguous` | More than one successor is open, or the only one ended. Reconcile before ending |
+| `starting`, `pending`, `running`, `unregistered` | Stay on shift. The owner answers any prompt in the new terminal |
+| `registered` | The successor is registered but hasn't recorded two wakes. Stay on shift |
+| `blocked` | The successor reports the listed `blockers`. Stay on shift |
+| `ready` | The successor is live, unblocked and has recorded two wakes. Rerun `shift handoff`, then end the shift |
+| `ambiguous` | More than one successor is live, or the only one ended. Reconcile before ending |
 
-Two wakes show that the schedule repeats. Don't end before `ready`, even after the usual 30 minutes;
-ask the owner to look at the new session instead.
+The shared [handoff rule](direct-sessions.md#captain-succession) decides who coordinates meanwhile
+and when the owner is told.
 
 **Desktop app.** With `claude_code_launch` set to `app` or `app-or-terminal`, the first run returns
 `start_session`. Call that tool once with the arguments unchanged, then rerun. If the app refuses
@@ -399,8 +400,8 @@ unconfirmed launches before the handoff; if one remains, either mode finds its s
 
 ### Open the dashboard
 
-On its first wake, including as a handoff successor, an app Captain shows Scribe in the app's
-browser pane without being asked:
+After its first wake's work, an app Captain may show Scribe in the app's browser pane. This is
+optional: skip it if it would need a permission prompt, and never use desktop or computer control.
 
 1. List the pane's open tabs (`tabs_context`). Reuse one already showing the dashboard or its
    sign-in page; otherwise open status's `dashboard_url` unchanged with `preview_start`.

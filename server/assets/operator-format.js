@@ -35,6 +35,7 @@
     quarantine_soak_overdue: ["Quarantined test has not finished its trial runs", "captain"],
     reconciler_stale: ["Stopped reporting to the server", "captain"],
     review_feedback: ["PR has unresolved review feedback", "writer"],
+    successor_blocked: ["A new Captain can't take over", "you"],
     unpublished_branch_merged: ["Branch merged without a pull request", "captain"],
     writer_stopped: ["Writer stopped without a result", "captain"],
     wrong_base: ["PR targets the wrong branch", "writer"]

@@ -293,7 +293,7 @@ and [Captain launch procedure](../phalanx/prompts/captain.md#every-wake).
 ### Captain shifts and handoff
 
 The [Captain prompt](../phalanx/prompts/captain.md) owns lifetime, wakes, outage recovery,
-progress assessment, cleanup and succession. The [keeper prompt](../phalanx/prompts/keeper.md)
+progress assessment, cleanup and [succession](direct-sessions.md#captain-succession). The [keeper prompt](../phalanx/prompts/keeper.md)
 owns recovery startup. Print them with `shift prompt captain` / `shift prompt keeper`.
 Pilot reports and decisions are historical evidence, not alternative operating policy.
 
