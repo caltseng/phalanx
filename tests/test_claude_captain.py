@@ -168,7 +168,7 @@ class ClaudeCaptainSessionTest(ShiftFixture, unittest.TestCase):
         self.assertEqual(len(documented), len(claude_captain.WAKE_TIMERS))
         for least, cron in claude_captain.WAKE_TIMERS:
             with self.subTest(cron=cron):
-                period = 60 if cron == "0 * * * *" else int(re.fullmatch(r"\*/(\d+) \* \* \* \*", cron)[1])
+                period = int(re.fullmatch(r"\*/(\d+) \* \* \* \*", cron)[1])
                 # Claude Code runs a recurring task late by up to half its period and at most 30 minutes, except */5.
                 gap = period + (0 if period == 5 else min(period / 2, 30))
                 # The shortest wait that selects this timer also gets the shortest window from the real server.
@@ -188,6 +188,7 @@ class ClaudeCaptainSessionTest(ShiftFixture, unittest.TestCase):
             self.assertIn(f"`{cron}`", rule)
         self.assertIn("exactly one", rule)
         self.assertIn("`next_wake.minutes`", rule)
+        self.assertIn("Once your shift has ended", rule)
         self.assertLess(rule.index("create the new task"), rule.index("confirm it in `CronList`"))
         self.assertLess(rule.index("confirm it in `CronList`"), rule.index("delete the old one"))
 
@@ -1102,7 +1103,7 @@ class AppKeeperTest(unittest.TestCase):
         self.assertIn(session_id, notice["recovery"])
         self.assertIn(self.app_link, notice["recovery"])
         self.assertIn(captain["id"], notice["recovery"])
-        self.assertIn("CronList", notice["recovery"])
+        self.assertIn("CronList, keep exactly one recurring wake", notice["recovery"])
         self.assertIn("writer bindings", notice["recovery"])
         self.assertIn(result["reopen_candidate"]["message"], notice["recovery"])
         self.popen.assert_not_called()

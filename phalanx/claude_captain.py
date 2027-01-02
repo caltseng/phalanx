@@ -174,15 +174,15 @@ def _unless_parent_is_back(parent):
 
 # (least `next_wake.minutes`, schedule), slowest first. Claude Code runs every schedule except */5 late
 # by up to half its period, so each one must still fire before the server calls the Captain stale.
-WAKE_TIMERS = ((120, "0 * * * *"), (60, "*/30 * * * *"), (30, "*/20 * * * *"), (0, "*/5 * * * *"))
+WAKE_TIMERS = ((60, "*/30 * * * *"), (30, "*/20 * * * *"), (0, "*/5 * * * *"))
 WAKE_TIMER_RULE = (
-    "Keep exactly one recurring `CronCreate` wake task, starting with `*/5 * * * *`. Before ending each wake, match "
+    "Keep exactly one recurring `CronCreate` wake task, starting with `*/5 * * * *`. On each wake, match "
     "its schedule to `next_wake.minutes`: "
     + ", ".join(f"{least} or more `{cron}`" for least, cron in WAKE_TIMERS if least)
-    + ", otherwise `*/5 * * * *`. Also return to `*/5 * * * *` in any turn that takes in new work, launches a writer, "
-    "starts a handoff or can't complete its wake. To change it, create the new task, confirm it in `CronList`, then "
+    + ", otherwise `*/5 * * * *`. Return to `*/5 * * * *` as soon as `shift wake` calls for it, and in any turn that takes in "
+    "new work, launches a writer, starts a handoff or can't complete its wake; slow down only at the end of a wake. To change it, create the new task, confirm it in `CronList`, then "
     "delete the old one; if creation fails, keep the old one. Check `CronList` on every wake: create a missing task "
-    "and delete extras. Put this paragraph in the task's prompt.")
+    "and delete extras. Once your shift has ended and its cleanup is done, delete the task and don't recreate it. Put this paragraph in the task's prompt.")
 
 
 def _kickoff(command, session_id, parent):

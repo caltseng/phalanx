@@ -164,26 +164,28 @@ and recreate the task before it expires.
 ### Match the wake timer
 
 The Captain prompt's [backoff](../phalanx/prompts/captain.md#authority-and-shift-lifetime) decides how
-long to wait. Before ending each wake, the Captain matches its one task to `next_wake.minutes`:
+long to wait. On each wake, the Captain matches its one task to `next_wake.minutes`:
 
 | `next_wake.minutes` | Schedule | Longest gap between wakes | Shortest stale window |
 | --- | --- | --- | --- |
 | Under 30 | `*/5 * * * *` | 5 minutes | 15 minutes |
 | 30–59 | `*/20 * * * *` | 30 minutes | 40 minutes |
-| 60–119 | `*/30 * * * *` | 45 minutes | 70 minutes |
-| 120 or more | `0 * * * *` | 90 minutes | 130 minutes |
+| 60 or more | `*/30 * * * *` | 45 minutes | 70 minutes |
 
 The longest gap is the period plus the lateness above. The
 [stale window](direct-path.md#captain-shifts-and-handoff) is the declared wake plus 10 minutes, and at
 least 15. A schedule as long as the wait itself would overrun it: `*/30` can leave 45 minutes between
 wakes, but a 30-minute wait allows only 40.
 
-- **Return to `*/5 * * * *`** when `next_wake` drops below 30 minutes, and in any turn that takes in
-  new work, launches a writer, starts a handoff or can't complete its wake, including during an outage.
+- **Return to `*/5 * * * *`** as soon as `shift wake` returns under 30 minutes, because the shorter
+  stale window has already started. Also return in any turn that takes in new work, launches a writer,
+  starts a handoff or can't complete its wake, including during an outage.
+- **Slow down** only at the end of a wake.
 - **To change the schedule,** create the new task, confirm it in `CronList`, then delete the old one.
   If creation fails, keep the old task and retry on the next wake.
 - **On every wake,** check `CronList`. Create a missing task and delete extras, such as one left by an
   interrupted change.
+- **Once the shift has ended** and its cleanup is done, delete the task and don't recreate it.
 - **Put these steps in the task's prompt** so they survive compaction.
 
 ### Recover missed wakes
