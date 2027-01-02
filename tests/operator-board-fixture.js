@@ -75,7 +75,8 @@
     createdAt: minutesBeforeClose(33), activeStartedAt: minutesBeforeClose(30), stageStartedAt: minutesBeforeClose(20),
     output: { kind: "pr", url: "https://example.com/pull/1" },
     writer: { state: "ended", runtime: "codex", captainId: "cap-1", sessionId: nativeId, sessionLink: sessionLink(codexUrl) },
-    delivery: { mergeCommit: "a40536e" + "0".repeat(33), method: "squash_or_rebase", mergedAt: minutesBeforeClose(15) }
+    delivery: { mergeCommit: "a40536e" + "0".repeat(33), method: "squash_or_rebase", mergedAt: minutesBeforeClose(15) },
+    deployment: { state: "deployed", check: "Tests", commit: "a40536e" + "0".repeat(33) }
   };
   const longMerge = {
     ...success, id: "long", title: "Restore recently closed timing without hiding the outcome or age",
@@ -119,9 +120,6 @@
   const cancelledWithPr = { ...cancelled, id: "cancelled-pr", title: "Cancelled rollout with draft PR",
     primaryPrUrl: "https://example.com/pull/10", prState: "closed" };
   const flags = [
-    { kind: "deployed", executionId: "done", reason: "deploy succeeded", recovery: "Informational", firstSeen: now, notifyOwner: false },
-    { kind: "queue_backlogged", itemId: "item-queue", executionId: "queue", reason: "Waiting for writer capacity: 5 of 5 writer slots occupied",
-      recovery: "Wait for a registered writer to finish or release its slot", firstSeen: hourAgo, notifyOwner: false },
     { kind: "captain_idle_with_work", itemId: "item-overdue", executionId: "overdue",
       reason: "Dispatch overdue: runnable for 60 min; 1 of 5 writer slots occupied",
       recovery: "A Captain launches it", firstSeen: hourAgo, notifyOwner: false },
@@ -129,10 +127,12 @@
     ...["active_overdue", "checks_failed"].map(kind => ({
       kind, executionId: "layout-delivery", reason: kind, recovery: "Reconcile", firstSeen: now, notifyOwner: false
     })).filter(() => checkActiveLayout),
-    { kind: "no_live_captain", reason: "No Captain heartbeat", recovery: "Start a Captain", firstSeen: now, notifyOwner: true, source: "server" },
+    { kind: "owner_action", itemId: "off-page", executionId: "off-page-escalated",
+      reason: "Release " + nativeId + " was rejected twice because the signing certificate expired",
+      recovery: "Renew the signing certificate", firstSeen: now, notifyOwner: true, source: "stored" },
     ...Array.from({ length: 67 }, (_, index) => ({
       kind: "orphan_session", reason: "Unregistered session " + (index + 1),
-      recovery: "Inspect the session handoff", firstSeen: now, notifyOwner: true, source: "server"
+      recovery: "Inspect the session handoff", firstSeen: now, notifyOwner: false, source: "server"
     })),
     { kind: "captain_session", captainId: "cap-ended", reason: "Ended session", recovery: "Review handoff", firstSeen: now, notifyOwner: false }
   ];
@@ -178,12 +178,14 @@
         money: null }
     }]
   };
+  let captainQuestion = null;
   const detailData = (item, cursor) => ({
     item: item.id === "wait" ? { ...item, acceptanceCriteria: ["Confirm the deployment region."] } : item,
     attempt: "att2",
     usage: item.id === "run" ? usageFixture : undefined,
     question: item.id === "wait" ? { prompt: "Which target?", options: ["staging", "prod"], proposedDefault: "staging" } :
-      item.id === waitingSecond.id ? { prompt: "How long should we retain releases?", options: ["30 days", "90 days"] } : null,
+      item.id === waitingSecond.id ? { prompt: "How long should we retain releases?", options: ["30 days", "90 days"] } :
+      item.id === "run" ? captainQuestion : null,
     dependencies: item.waitDependencies || [{ title: "Build", milestone: "verified", status: "satisfied" }],
     events: [{
       at: now, event: "result", fromStage: cursor ? "development" : "self_review",
@@ -655,88 +657,154 @@
     button.focus();
     button.click();
   };
-  async function checkFlagRows() {
+  const colors = node => [...node.querySelectorAll("*"), node].flatMap(element => {
+    const style = getComputedStyle(element);
+    return [style.color, style.backgroundColor, style.boxShadow];
+  }).join("|");
+  const attention = () => {
+    const probe = document.createElement("span");
+    root.append(probe);
+    const found = ["--attn", "--flag", "--attn-bg", "--flag-bg", "--wait-bg"].map(token => {
+      probe.style.color = "var(" + token + ")";
+      return getComputedStyle(probe).color;
+    });
+    probe.remove();
+    return found;
+  };
+  const headerNeeds = () => [...root.querySelectorAll(".counts li")].find(node => node.textContent.includes("needs you"));
+  async function checkAttention() {
     const saved = flags.slice();
     const sha = "0123456789abcdef".repeat(3).slice(0, 40);
-    const executions = [1, 2, 3, 4].map(number => String(number).repeat(32));
-    const url = "https://github.com/example/trainyobrain/pull/155";
-    const merged = (executionId, reason) => ({ executionId, itemId: executionId + "--long-item-slug", firstSeen:
-      new Date(Date.now() - 41.5 * 3600000).toISOString(), notifyOwner: false, source: "stored",
-      kind: "independent_review_gate_violation", reason, recovery: "The Captain verifies who authorized the merge" });
-    const flaky = "flaky_test_suspected_" + sha.slice(0, 24);
-    flagSubjects = {
-      [executions[0]]: { title: "Add a practice mode", repo: "trainyobrain", prUrl: url },
-      [executions[1]]: { title: "Track practice streaks", repo: "trainyobrain", prUrl: url },
-      [executions[2]]: { title: "Move image uploads " + sha, repo: "churchtree", prUrl: null },
-      [executions[3]]: { title: "Import question packs", repo: "trainyobrain", prUrl: null }
-    };
-    flags.splice(0, flags.length,
-      merged(executions[0], url + " merged head " + sha), merged(executions[1], url + " merged head " + sha),
-      { ...merged(executions[2], "deploy on merge commit " + sha + ": failed"), kind: "deployment_failed",
-        firstSeen: now, recovery: "The owner checks the failed deployment on GitHub" },
-      { ...merged(executions[3], "Active work overdue: 131.50 elapsed minutes (7890 s) since " + hourAgo),
-        kind: "active_overdue", captainId: "cap-1", firstSeen: hourAgo,
-        recovery: "Assessment/action actor: Writer " + sha + "; Captain cap-1 coordinates" },
-      { kind: flaky, firstSeen: hourAgo, notifyOwner: false, source: "stored",
-        reason: "churchtree: test tests/visitor.spec.ts > shows times suspected flaky across 2 source(s) in 7 days.",
-        recovery: "Captain: file or reuse one quarantine-and-investigate item" },
-      { kind: "orphan_session", captainId: "cap-1", firstSeen: hourAgo, notifyOwner: false, source: "server",
-        sessionId: nativeId, reason: "Session " + nativeId + " (Old planning chat) has no registered writer or Captain",
-        recovery: "A Captain archives it" },
-      { kind: "queue_backlogged", executionId: "not-loaded", firstSeen: hourAgo, notifyOwner: false, source: "server",
-        reason: "Waiting for writer capacity", recovery: "Wait for the affected capacity" });
+    flags.splice(0);
     refresh();
     await tick();
-    const rows = [...section("flags").querySelectorAll(".flag-row")];
-    const nexts = rows.map(row => row.querySelector(".flag-next").textContent);
-    assert(rows.length === 6 && rows[0].classList.contains("t-attn") && rows[0].textContent.includes("Move image uploads") &&
-      nexts.join("|") === "You act next|" + "A Captain acts next|".repeat(3) + "A writer acts next|Nobody needs to act",
-    "Owner flags lead, then rows follow who acts next: " + nexts.join("|"));
-    const pair = flagRow("flags", "#155");
-    assert(executions.slice(0, 2).every(id => pair.querySelector('a[href="/operator/executions/' + id + '"]')) &&
-      pair.querySelector(".flag-ref").href === url && pair.querySelector(".flag-ref").textContent === "trainyobrain #155" &&
-      pair.querySelector(".flag-what").textContent === "Merged without a recorded independent review." &&
-      pair.querySelector(".flag-age").textContent === "41h",
-    "Flags about one PR share a row that links both items and the PR");
-    assert(flagRow("flags", "tests/visitor.spec.ts > shows times · churchtree") && flagRow("flags", "Session Old planning chat"),
-      "Flags without an item name their test and repository or session");
-    for (const row of rows) {
-      assert(!/[0-9a-f]{12}|\d{4}-\d\d-\d\dT|\d s\b/.test(row.textContent + row.querySelector(".flag-age").title),
-        "Collapsed flag omits hashes, raw timestamps and second counts: " + row.textContent);
-      for (const cell of row.querySelectorAll(".flag-subject, .flag-what, .flag-next, .flag-age, button")) {
-        const box = cell.getBoundingClientRect();
-        assert(cell.scrollWidth <= cell.clientWidth + 1 && box.width > 0 && box.left >= 0 && box.right <= innerWidth,
-          "Flag text is never cut off at " + innerWidth + "px: " + cell.textContent);
-      }
-      if (innerWidth <= 760) assert([...row.querySelectorAll("a, button")].every(node =>
-        node.getBoundingClientRect().height >= 44 && node.getBoundingClientRect().width >= 44), "Phone flag targets are at least 44px");
+    const lines = () => ["run", "queue", "external", "done", "fail"].map(id => item(id).closest("li").querySelector(".line"));
+    const quiet = lines().map(line => line.textContent.replace(/\d+\w? ?/g, ""));
+    const needs = section("needs").textContent;
+    const total = headerNeeds().textContent;
+    const onRun = { itemId: running.itemId, executionId: running.id, firstSeen: hourAgo, notifyOwner: false, source: "server",
+      recovery: "The writer fixes it" };
+    flags.push(
+      ...["merge_conflict", "checks_failed", "active_overdue", "head_drift", "flaky_test_suspected", "writer_silent"]
+        .map(kind => ({ ...onRun, kind, reason: kind + " on " + sha })),
+      { ...onRun, itemId: queued.itemId, executionId: queued.id, kind: "captain_idle_with_work", reason: "Idle" },
+      { ...onRun, itemId: success.itemId, executionId: success.id, kind: "deployment_failed", reason: "Deploy failed" },
+      { kind: "orphan_session", sessionId: nativeId, reason: "Session archive blocked", recovery: "Verify it stopped",
+        firstSeen: hourAgo, notifyOwner: false, source: "server" });
+    refresh();
+    await tick();
+    assert(JSON.stringify(lines().map(line => line.textContent.replace(/\d+\w? ?/g, ""))) === JSON.stringify(quiet) &&
+      section("needs").textContent.replace(/\d+\w/g, "") === needs.replace(/\d+\w/g, "") && headerNeeds().textContent === total,
+    "Self-resolving problems add no row text, entry or count");
+    for (const line of lines()) {
+      assert(!line.querySelector(".mark-flag, .mark-notify, .flag-mark") &&
+        attention().every(color => !colors(line).includes(color)),
+      "A row somebody else is handling has no warning colour: " + line.textContent);
     }
+    assert(!root.querySelector(".sec-flags") && !root.querySelector(".counts").textContent.includes("flag"),
+      "The board has no Flags section or count");
+
+    flags.push({ ...onRun, kind: "owner_action", notifyOwner: true, source: "stored",
+      reason: "Three repair attempts could not resolve the conflict in billing.go",
+      recovery: "Choose which billing change to keep" });
+    refresh();
+    await tick();
+    const row = item("run").closest("li");
+    assert(section("needs").contains(row) && !section("active").contains(item("run")) &&
+      row.querySelector(".owner-action").textContent === "Choose which billing change to keep" &&
+      row.classList.contains("t-attn") && Number.parseInt(headerNeeds().textContent, 10) === Number.parseInt(total, 10) + 1,
+    "An escalated problem moves its item to Needs you, says what to do and counts once");
+    item("run").click();
+    await tick();
+    const ask = root.querySelector("#detail-run").querySelector(".ask");
+    assert(ask?.textContent.includes("Choose which billing change to keep") && ask.textContent.includes("billing.go"),
+      "The detail shows the escalated action and why it was escalated");
+    item("run").click();
+    await tick();
+
+    const url = "https://github.com/example/service/pull/155";
+    const done = [1, 2].map(number => String(number).repeat(32));
+    flagSubjects = { [done[0]]: { title: "Add a practice mode", repo: "service", prUrl: url },
+      [done[1]]: { title: "Move image uploads " + sha, repo: "service", prUrl: url } };
+    flags.splice(0, flags.length, ...done.map(executionId => ({ kind: "owner_action", executionId,
+      itemId: executionId + "--long-item-slug", firstSeen: new Date(Date.now() - 41.5 * 3600000).toISOString(),
+      notifyOwner: true, source: "stored", reason: "Deployment of " + sha + " needs a renewed certificate",
+      recovery: "Renew the signing certificate" })));
+    refresh();
+    await tick();
+    const pair = flagRow("needs", "#155");
+    assert(done.every(id => pair.querySelector('a[href="/operator/executions/' + id + '"]')) &&
+      pair.querySelector(".flag-ref").href === url && pair.classList.contains("t-attn") &&
+      pair.querySelector(".flag-next").textContent === "Renew the signing certificate" &&
+      pair.querySelector(".flag-what").textContent === "Deployment of … needs a renewed certificate" &&
+      pair.querySelector(".flag-age").textContent === "41h",
+    "An escalation about closed work names its items, PR, problem and action: " + pair.textContent);
+    for (const cell of pair.querySelectorAll(".flag-subject, .flag-what, .flag-next, .flag-age, button")) {
+      const box = cell.getBoundingClientRect();
+      assert(cell.scrollWidth <= cell.clientWidth + 1 && box.width > 0 && box.left >= 0 && box.right <= innerWidth,
+        "Escalated text is never cut off at " + innerWidth + "px: " + cell.textContent);
+    }
+    if (innerWidth <= 760) assert([...pair.querySelectorAll("a, button")].every(node =>
+      node.getBoundingClientRect().height >= 44 && node.getBoundingClientRect().width >= 44), "Phone targets are at least 44px");
     toggleFlag(pair);
-    const open = flagRow("flags", "#155");
+    const open = flagRow("needs", "#155");
     const control = open.querySelector("[data-flag-toggle]");
     const values = [...open.querySelectorAll("[data-copy]")].map(node => node.dataset.copy);
     assert(document.activeElement === control && control.getAttribute("aria-expanded") === "true" &&
-      document.getElementById(control.getAttribute("aria-controls")) === open.querySelector(".flag-details") &&
-      control.getAttribute("aria-label") === "Details for Add a practice mode and Track practice streaks",
-    "The disclosure keeps focus and names its work and state");
-    assert([flags[0].reason, flags[0].recovery, flags[0].firstSeen, flags[0].kind, flags[0].itemId, executions[1], url]
-      .every(value => values.includes(value)) && open.textContent.includes(sha),
-    "Expanded flags retain exact copyable evidence, recovery, IDs and timestamps");
-    assert(document.documentElement.scrollWidth <= innerWidth + 1, "Expanded flags do not widen the page");
+      document.getElementById(control.getAttribute("aria-controls")) === open.querySelector(".flag-details"),
+    "The disclosure keeps focus and names its state");
+    assert([flags[0].reason, flags[0].recovery, flags[0].firstSeen, flags[0].itemId, done[1], url]
+      .every(value => values.includes(value)), "Expanded details keep exact copyable evidence");
+    assert(document.documentElement.scrollWidth <= innerWidth + 1, "Expanded details do not widen the page");
     toggleFlag(open);
-    assert(!flagRow("flags", "#155").querySelector(".flag-details"), "Flag details collapse again");
-    flags[0] = { ...flags[0], notifyOwner: true };
+
+    flags.splice(0, flags.length,
+      { kind: "no_live_captain", reason: "No live Captain", recovery: "Start a Captain", firstSeen: now, notifyOwner: true, source: "server" },
+      { ...onRun, kind: "duplicate_writer", reason: "Two sessions", recovery: "A Captain stops one" },
+      { kind: "orphan_session", sessionId: nativeId, reason: "Session archive refused", recovery: "A Captain closes it",
+        firstSeen: hourAgo, notifyOwner: false, source: "server" },
+      { ...onRun, kind: "checks_failed", reason: "Checks failed" });
     refresh();
     await tick();
-    assert(!flagRow("flags", "#155") && flagRow("needs", "#155").querySelectorAll(".flag-titles > a").length === 2,
-      "An owner notice keeps its PR's other flags in the same row");
-    flags.splice(0, flags.length, ...Array.from({ length: 23 }, (_, index) => ({ ...merged("bulk-" + index, "Waiting"),
-      kind: "queue_backlogged" })));
+    const group = () => section("needs").querySelector('[data-kind="captainless-pickup"]');
+    assert(group().querySelector("summary").textContent.includes("Start or resume a Captain to handle 1 problem") &&
+      section("active").contains(item("run")), "With no Captain, one entry asks for a Captain and counts only Captain work");
+    flags.push({ kind: "captain_app_recovery", captainId: "cap-stale", reason: "The Captain client stopped",
+      recovery: "Open the existing Captain session", firstSeen: now, notifyOwner: true, source: "stored" });
+    group().querySelector("summary").click();
     refresh();
     await tick();
-    const fold = section("flags").querySelector('[data-kind="more-flags"]');
-    assert(!fold.open && fold.querySelector("summary").textContent.includes("3 more") &&
-      fold.querySelectorAll(".flag-row").length === 3, "A deep flag list folds after 20 rows");
+    const problem = [...group().querySelectorAll(".flag-row")].find(line => line.textContent.includes("A second session is working on this item"));
+    assert(problem && !problem.classList.contains("t-attn") && group().textContent.includes("Open the existing Captain session") &&
+      [...section("needs").querySelectorAll(".flag-row")].every(line => group().contains(line)),
+      "The no-Captain entry lists the steps to reopen a Captain and the waiting problems as one entry");
+    group().querySelector("summary").click();
+    flags.splice(flags.findIndex(flag => flag.kind === "no_live_captain"), 1);
+    flags.push({ kind: "orphan_session", sessionId: nativeId, itemId: running.itemId, executionId: running.id, reason: "Stored session notice", recovery: "Close it",
+      firstSeen: now, notifyOwner: true, source: "stored" });
+    refresh();
+    await tick();
+    assert(!group() && !section("needs").querySelector(".flag-row"),
+      "With a Captain live, neither session notices nor reopening steps reach the owner");
+
+    const ownStatus = { status: running.status, nextStep: running.nextStep };
+    Object.assign(running, { status: "waiting_for_input", waitReason: "Review repeated the same findings",
+      nextStep: { summary: "Review repeated the same findings", action: "A Captain gives direction", since: null,
+        actor: { kind: "captain", name: "", url: null, sessionLink: null, captainId: null } } });
+    captainQuestion = { prompt: "Which finding applies?", options: ["first"] };
+    refresh();
+    await tick();
+    item("run").click();
+    await tick();
+    const asked = root.querySelector("#detail-run");
+    assert(!section("needs").contains(item("run")) && asked.textContent.includes("Question for a Captain") &&
+      asked.textContent.includes("Which finding applies?") && !asked.querySelector(".ask, .cmd"),
+    "A question for a Captain and a session notice are neutral and give the owner no reply command");
+    item("run").click();
+    Object.assign(running, ownStatus);
+    delete running.waitReason;
+    captainQuestion = null;
+    await tick();
     flagSubjects = {};
     flags.splice(0, flags.length, ...saved);
     refresh();
@@ -744,16 +812,15 @@
   }
   function checkNeedsRows() {
     const needs = section("needs");
-    const group = flagRow("needs", "67 sessions");
-    assert(needs.querySelector("h2 .count").textContent === "4 items on this page" &&
-      group.textContent.includes("67 sessions") && group.textContent.includes("You act next") &&
-      group.classList.contains("t-attn") && !group.querySelector(".flag-details"),
-    "Four owner items and 67 folded operational notices have separate counts");
+    const group = flagRow("needs", "Renew the signing certificate");
+    assert(needs.querySelector("h2 .count").textContent === "5 items on this page" &&
+      !needs.textContent.includes("67 sessions") && group.classList.contains("t-attn") && !group.querySelector(".flag-details"),
+    "Owner items are counted without the 67 sessions a Captain handles: " + needs.querySelector("h2 .count").textContent);
     for (const row of [waiting, waitingSecond]) {
       const title = item(row.id);
       const line = title.closest(".line");
       const action = document.getElementById(title.getAttribute("aria-describedby"));
-      assert(title.textContent === row.title && action?.textContent === "Review and reply" &&
+      assert(title.textContent === row.title && action?.textContent === "Answer: " + row.waitReason &&
         !line.querySelector(".reason, .stage, .age, .writer, .chip") &&
         Boolean(line.compareDocumentPosition(group) & Node.DOCUMENT_POSITION_FOLLOWING) &&
         title.clientWidth > 0 && action.getBoundingClientRect().right <= line.getBoundingClientRect().right,
@@ -762,13 +829,12 @@
     const approval = needs.querySelector('[data-scout="approved"]');
     assert(Boolean(approval.compareDocumentPosition(group) & Node.DOCUMENT_POSITION_FOLLOWING) &&
       !calls.some(([id]) => id === waiting.id || id === waitingSecond.id),
-    "Approval controls stay above notices and collapsed requests use only list data");
+    "Approval controls stay above escalated problems and collapsed requests use only list data");
     toggleFlag(group);
-    const open = flagRow("needs", "67 sessions");
-    assert(open.querySelectorAll(".flag-details > li").length === 67 &&
-      open.querySelector(".flag-details").textContent.includes("Inspect the session handoff") &&
+    const open = flagRow("needs", "Renew the signing certificate");
+    assert(open.querySelector(".flag-details").textContent.includes(nativeId) &&
       document.activeElement === open.querySelector("[data-flag-toggle]"),
-      "Expanded notices retain recovery evidence and keyboard focus");
+      "Expanded entries retain the exact evidence and keyboard focus");
     toggleFlag(open);
   }
   const status = () => root.querySelector('[role="status"]').textContent;
@@ -981,7 +1047,7 @@
       checkCompactRows();
       await checkOpenCaptains();
       checkNeedsRows();
-      await checkFlagRows();
+      await checkAttention();
       if (innerWidth <= 760) {
         item("blocked").closest(".line").lastElementChild.click();
         await tick();
@@ -1111,9 +1177,9 @@
     assert(!scoutDetails().open && !scoutDetails().querySelector("ul").checkVisibility() &&
       scoutSummary().textContent.includes("Interrupted") &&
       scoutSummary().textContent.includes("2 need owner approval") &&
-      section("issue-scout").querySelector(".warn").checkVisibility() &&
-      section("issue-scout").querySelector(".warn").textContent.includes("Failure: github (HTTP 403)") &&
-      section("issue-scout").querySelector(".warn").textContent.includes("Restore GitHub access"),
+      section("issue-scout").querySelector(":scope > p").checkVisibility() &&
+      section("issue-scout").querySelector(":scope > p").textContent.includes("Failure: github (HTTP 403)") &&
+      section("issue-scout").querySelector(":scope > p").textContent.includes("Restore GitHub access"),
     "Scouting collapses routine counters while keeping status, approval needs and recovery visible");
     scoutSummary().focus();
     assert(document.activeElement === scoutSummary(), "Native scouting disclosure is keyboard focusable");
@@ -1295,115 +1361,46 @@
     assert(!concurrency.open && settingsInput.value === "7",
       "Outside click closes the shared settings popover without clearing its form");
     assert(listCalls().every(call => call[2] > 0 && call[2] <= 100), "Refreshed reads remain bounded lists");
-    assert(section("needs").contains(item("wait")) && !section("needs").textContent.includes(waiting.waitReason),
-      "The input wait stays discoverable without repeating its detail");
-    assert(section("needs").textContent.includes("No Captain is running"), "Owner-notify flag without an item needs the owner");
+    assert(section("needs").contains(item("wait")) && section("needs").textContent.includes("Answer: " + waiting.waitReason),
+      "A question shows what the owner has to answer");
     assert(section("active").contains(item("run")) && section("queued").contains(item("queue")), "Active and queued split");
     assert(item("queue").closest("li").textContent.includes("draft only"), "Open draft-only policy is visible");
-    const noCaptainReason = "No live active Captain with pickup authority";
-    const pickupFlag = (executionId, itemId, reason = noCaptainReason) => ({
-      kind: "pickup_blocked", executionId, itemId, reason,
-      recovery: "Start or heartbeat an authorized Captain", firstSeen: hourAgo, notifyOwner: true, source: "server"
+    const pickupFlag = (executionId, itemId) => ({
+      kind: "pickup_blocked", executionId, itemId, reason: "No live active Captain with pickup authority",
+      recovery: "Start or heartbeat an authorized Captain", firstSeen: hourAgo, notifyOwner: false, source: "server"
     });
-    const noLive = flags.find(flag => flag.kind === "no_live_captain");
-    flags.splice(flags.indexOf(noLive), 1);
-    captainlessPickup = [
-      pickupFlag(queued.id, queued.itemId),
-      pickupFlag(resumed.id, resumed.itemId, noCaptainReason + "; previous Captain is stale"),
-      pickupFlag("off-page", "item-off-page")
-    ];
-    const differentBlocker = pickupFlag(blocked.id, blocked.itemId, "Repository checkout mapping is missing");
-    const derivedPickup = captainlessPickup[0];
-    const storedPickup = { ...pickupFlag("stored-off-page", "stored-item", noCaptainReason + "; review independently"),
-      source: "stored", recovery: "Review the stored pickup alert" };
-    const storedHeartbeat = { ...noLive, source: "stored", reason: "Separate heartbeat notice",
-      recovery: "Review the stored heartbeat alert" };
-    flags.push(noLive, differentBlocker, derivedPickup, storedPickup, storedHeartbeat);
+    captainlessPickup = [pickupFlag(queued.id, queued.itemId), pickupFlag(resumed.id, resumed.itemId),
+      pickupFlag("off-page", "item-off-page")];
+    const noLive = { kind: "no_live_captain", reason: "No Captain heartbeat", recovery: "Start a Captain", firstSeen: now,
+      notifyOwner: true, source: "server" };
+    flags.push(noLive);
     const previousCaptains = captains.slice();
     captains.splice(0, captains.length, ...previousCaptains.map(captain => ({ ...captain, live: false })));
     refresh();
     await tick();
     const pickupGroup = () => section("needs").querySelector('[data-kind="captainless-pickup"]');
-    const pickupDisclosure = pickupGroup();
-    assert(pickupDisclosure && !pickupDisclosure.open && pickupDisclosure.querySelector("summary").textContent.includes("3 waiting"),
-      "One collapsed entry counts every affected execution, including off-page work");
-    assert(!pickupReads.length && !pickupDisclosure.querySelector("a"),
-      "Closed disclosure neither fetches nor renders pickup links");
-    assert(section("needs").querySelector("h2 .count").textContent === "3 items on this page" &&
-      section("needs").querySelector('.flag-row a[href="/operator/executions/stored-off-page"]') &&
-      flagRow("needs", "No Captain is running") &&
-      section("needs").contains(item("wait")) && section("needs").contains(item("blocked")) &&
-      section("queued").contains(item("queue")) && section("queued").contains(item("resumed")),
-      "Captain-less pickup collapses without hiding owner questions or other blockers");
-    pickupDisclosure.querySelector("summary").click();
+    assert(pickupGroup() && !pickupGroup().open && pickupGroup().querySelector("summary").textContent.includes("3 items"),
+      "One collapsed entry counts every waiting execution, including off-page work");
+    assert(!pickupReads.length && !pickupGroup().querySelector("a"), "Closed disclosure neither fetches nor renders pickup links");
+    assert(section("queued").contains(item("queue")) && section("queued").contains(item("resumed")) &&
+      section("needs").contains(item("wait")), "Work waiting for a Captain stays in its own section");
+    pickupGroup().querySelector("summary").click();
     await tick();
-    assert(pickupReads.length === 1 && pickupGroup().open && pickupGroup().textContent.includes("No Captain is running") &&
-      !pickupGroup().querySelector('a[href="/operator/executions/off-page"]'),
-    "The first page is bounded and the disclosure retains heartbeat recovery");
+    assert(pickupReads.length === 1 && pickupGroup().open &&
+      !pickupGroup().querySelector('a[href="/operator/executions/off-page"]'), "The first page is bounded");
     pickupGroup().querySelector('[data-direction="older"]').click();
     await tick();
     assert(pickupGroup().open && pickupGroup().querySelector('a[href="/operator/executions/off-page"]') &&
-      pickupGroup().querySelector("summary").textContent.includes("3 waiting"),
+      pickupGroup().querySelector("summary").textContent.includes("3 items"),
     "Paging reveals the off-page link without changing the total");
-    const sharedWork = { ...pickupFlag("off-page", "item-off-page"), kind: "active_overdue", notifyOwner: false };
-    flags.push(sharedWork);
-    refresh();
-    await tick();
-    const inFlags = () => flagRow("flags", "Still running after 90 minutes");
-    toggleFlag(inFlags());
-    const detailIds = [...root.querySelectorAll(".flag-details")].map(node => node.id);
-    assert(detailIds.length === 1 && inFlags().contains(document.activeElement) &&
-      document.getElementById(inFlags().querySelector("[data-flag-toggle]").getAttribute("aria-controls")).closest(".sec-flags"),
-      "Work in both the pickup and Flags lists expands and keeps focus only where it was opened");
-    toggleFlag(inFlags());
-    flags.splice(flags.indexOf(sharedWork), 1);
+    pickupGroup().querySelector("summary").click();
     flags.splice(flags.indexOf(noLive), 1);
     captainlessPickup = [];
     captains.splice(0, captains.length, ...previousCaptains);
     refresh();
     await tick();
-    assert(!pickupGroup() && section("needs").contains(item("blocked")) && section("needs").contains(item("wait")) &&
-      section("needs").contains(item("queue")) && flagRow("needs", "no Captain can pick it up") &&
-      flagRow("needs", "No Captain is running"),
-      "Without a pickup group, no pickup or heartbeat alert is suppressed");
-    for (const flag of [derivedPickup, storedPickup, storedHeartbeat]) flags.splice(flags.indexOf(flag), 1);
-    flags.splice(flags.indexOf(differentBlocker), 1, noLive);
-    refresh();
-    await tick();
-    const backlog = flagRow("flags", "Waiting longer than usual for a writer");
-    assert(backlog.classList.contains("t-info") && backlog.textContent.includes("Nobody needs to act") &&
-      backlog.querySelector(".sr-only").textContent === "information" && !backlog.querySelector(".pennant"),
-      "Normal backlog has a labeled, non-alarm information marker");
-    assert(backlog.querySelector('a[href="/operator/executions/queue"]').textContent === queued.title &&
-      backlog.querySelector("time.flag-age"), "Backlog names its work and retains its link and age");
-    assert(item("queue").closest("li").querySelector(".chip.c-info"), "Backlog row chip uses restrained information styling");
-    assert(flagRow("flags", "Ready for over an hour with no writer").classList.contains("t-wait"),
-      "An overdue dispatch says what happened");
-    const savedFlags = flags.slice();
-    const capacityFlag = flags.find(flag => flag.kind === "queue_backlogged");
-    flags.splice(0, flags.length, capacityFlag);
-    refresh();
-    await tick();
-    assert(!section("flags").querySelector("h2 .t-wait") &&
-      [...root.querySelectorAll(".counts li")].find(node => node.textContent.includes(" flags")).className === "",
-      "Backlog alone does not turn the section or summary count into a warning");
-    flags[0] = savedFlags.find(flag => flag.kind === "deployed");
-    refresh();
-    await tick();
-    assert(!section("flags").querySelector("h2 .t-wait") &&
-      [...root.querySelectorAll(".counts li")].find(node => node.textContent.includes(" flags")).className === "" &&
-      section("flags").querySelector(".flag-row.t-ok .mark-flag"),
-      "Successful deployment flags retain their shape without warning severity");
-    flags[0] = { ...capacityFlag, kind: "captain_idle_with_work", reason: "Dispatch overdue: capacity released" };
-    refresh();
-    await tick();
-    assert(item("queue").closest("li").querySelector(".chip.c-warn") &&
-      section("flags").textContent.includes("Ready for over an hour with no writer"), "Slot release refresh replaces information with overdue attention");
-    flags.splice(0, flags.length, ...savedFlags);
-    refresh();
-    await tick();
+    assert(!pickupGroup(), "A live Captain removes the entry");
     assert(item("draft").closest("li").textContent.includes("draft published"), "Draft delivery is not labeled ready");
-    assert(item("run").closest("li").textContent.includes("PR changed after its last recorded version"), "Row carries its flag chip");
     assert(rowClickRegistrations === 1 && perRowRegistrations === 0,
       "Row clicks use one mount listener, not new listeners on rebuilt rows");
     assert(item("run").closest("li").textContent.includes("unconfirmed"), "Launching writer reads as unconfirmed");
@@ -1411,7 +1408,7 @@
     assert(captainLine().textContent.includes("wakes 3") && captainLine().textContent.includes("compactions 0") &&
       captainLine().textContent.includes("focus:") && !section("captains").textContent.includes("abcdef1"),
       "Captain line labels native zero and retains wakes/focus without charter hash");
-    const staleCaptainLine = () => section("captains").querySelector(".captains .t-attn");
+    const staleCaptainLine = () => section("captains").querySelector('.captains .row[class*="t-muted"]:not(.captain-ended)');
     assert(!staleCaptainLine().textContent.includes("compactions"),
       "Missing runtime telemetry has no compaction badge");
     for (const count of [null, -1, 1.5, "2", Number.MAX_SAFE_INTEGER + 1]) {
@@ -1455,8 +1452,9 @@
       formation.parentElement.querySelector(".sr-only").textContent === "running" &&
       !section("captains").querySelector(".mark-run"),
     "Running work has three spears, distinct from Captains, with unchanged accessible state");
-    for (const [health, word] of [["run", "live"], ["attn", "stale"], ["muted", "ended"]]) {
-      const row = section("captains").querySelector(".row.t-" + health);
+    for (const [health, word] of [["run", "live"], ["muted", "stale"], ["muted", "ended"]]) {
+      const row = [...section("captains").querySelectorAll(".row.t-" + health)]
+        .find(line => line.querySelector(".captain-name").textContent.includes(word));
       const glyph = row.querySelector(".glyph");
       const helmet = glyph.querySelector("svg.mark-captain");
       assert(helmet && helmet.getAttribute("aria-hidden") === "true" &&
@@ -1501,8 +1499,6 @@
     result.dataset.contrast = JSON.stringify(contrastEvidence);
     result.dataset.motion = reduced ? "reduced" : "normal";
     result.dataset.width = innerWidth;
-    assert(root.querySelector(".flag-row .mark-notify") && root.querySelector(".flag-row .mark-flag") &&
-      item("run").closest("li").querySelector(".chip .mark-flag"), "Red flags on both flag row kinds and chips");
     for (const id of ["done", "ready", "report"]) {
       assert(!item(id).closest("li").querySelector(".line > .reason").textContent.includes("wanted:"), "Met target has no shortfall: " + id);
     }
@@ -1606,11 +1602,6 @@
     "Refresh regrouping collapses hidden detail and stops polling it");
     regroupCancellations = false;
     supersededDetailFails = false;
-    toggleFlag(flagRow("flags", "Captain session"));
-    const endedFlag = flagRow("flags", "Captain session");
-    assert(endedFlag.querySelector(".captain-ref.captain-ended .t-muted .mark-captain") &&
-      endedFlag.querySelector(".captain-ref.captain-ended").textContent.includes("ended"),
-    "Flag Captain reference uses a muted helmet and distinguishes ended");
     assert(/closed \d+s ago/.test(item("done").closest("li").querySelector(".age").textContent),
       "Closed age remains independent of check-in time");
     checkClosedTiming();
@@ -1624,8 +1615,7 @@
       [...root.querySelectorAll("img")].every(image => image.closest(".runtime-icon")), "Untrusted text stays text");
     assert(!root.querySelector('a[href^="javascript:"]'), "Unsafe link omitted");
     assert(section("closed").querySelector('a[href="' + success.output.url + '"]')?.textContent === "#1", "Closed PR link");
-    assert(item("done").closest("li").querySelector(".chip.c-good > span:last-child")?.textContent === "Deployed",
-           "Successful post-merge deployment is a non-warning chip on the closed row");
+    assert(!item("done").closest("li").querySelector(".chip"), "A successful deployment adds no badge to the closed row");
     item("wait").click();
     item("run").click();
     await tick();
@@ -1674,7 +1664,7 @@
     running.writer.captainId = "cap-stale";
     refresh();
     await tick();
-    assert(detail().querySelector(".captain-ref .t-attn .mark-captain") &&
+    assert(detail().querySelector(".captain-ref .t-muted .mark-captain") &&
       detail().querySelector(".captain-ref").textContent.includes("stale"),
     "Stale Captain reference keeps its helmet and explicit state");
     assert(manager("run").title === "cap-stale" &&
@@ -1687,7 +1677,8 @@
       detail().querySelector(".captain-ref").textContent.includes("status unavailable"),
     "Unlisted Captain reference keeps its helmet and unavailable state");
     running.writer.captainId = "cap-1";
-    assert(detail().textContent.includes("Merged") && detail().querySelector(".chip .mark-flag"), "Mapped target and flag in details");
+    assert(detail().textContent.includes("Merged") && detail().textContent.includes("PR changed after its last recorded version") &&
+      !detail().querySelector(".ask"), "Mapped target and a plain problem fact in details");
     assert(!detail().textContent.includes("Which target?"), "Late detail ignored");
     item("wait").click();
     await tick();
@@ -1817,6 +1808,7 @@
     const done = root.querySelector("#detail-done")?.textContent || "";
     assert(done.includes("Merged on GitHub") && done.includes("squash or rebase · a40536e00000"),
            "GitHub delivery shown apart from the Phalanx outcome");
+    assert(done.includes("Tests passed on merge commit a40536e00000"), "The closed item keeps its deployment result");
     item("done").click();
     const fact = (id, name) => [...root.querySelectorAll("#detail-" + id + " .facts > div")]
       .find(row => row.querySelector("dt").textContent === name)?.querySelector("dd");
@@ -1831,15 +1823,7 @@
       "Detail shows the server outcome, the stored report and the PR separately: " + id);
       item(id).click();
     }
-    for (const [kind, name] of [["deployment_pending", "Deployment has not finished yet"], ["deployment_failed", "Deployment failed"]]) {
-      flags[0] = { ...flags[0], kind };
-      refresh();
-      await tick();
-      assert(item("done").closest("li").querySelector(".chip.c-warn > span:last-child")?.textContent === name,
-             "Deployment refresh updates the closed row without changing its outcome");
-      assert(item("done").closest("li").textContent.includes("Merged"), "Deployment is separate from check-in");
-    }
-    await checkFlagRows();
+    await checkAttention();
     offline = true;
     refresh();
     await tick();

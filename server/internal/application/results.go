@@ -73,6 +73,10 @@ func checkAttempt(tx storage.Tx, writerID, executionID string, state State, atte
 	return err
 }
 
+// captainReply marks a question Phalanx raised itself. A Captain answers it or escalates it;
+// only a question a writer asks waits on the owner.
+const captainReply = "Captain reply"
+
 func stalledRework(tx storage.Tx, executionID string, next State) (map[string]any, error) {
 	const repeatLimit = 2
 	text := func(value *string) string {

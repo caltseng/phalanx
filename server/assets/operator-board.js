@@ -14,13 +14,12 @@
   const FILTER_NAMES = ["repository", "label", "status", "stage", "outcome", "closed_after", "q"];
   const { h, safeUrl, readSignal, relativeAge, copyText } = window.PhalanxOperatorHelpers;
   const { brand, label, short, localTime, stamp, updateAge, sessionTarget, toolbarIcon, runtimeIcon, machineMarker,
-    reserveHelmets } =
+    reserveHelmets, needsOwner, asksOwner, flagActor } =
     window.PhalanxOperatorFormat;
   const { flagIndex, flagsFor, itemRow, closedRows, pager, section, list, flagGroup, flagKey, flagRows, captainRow } =
     window.PhalanxOperatorRows;
   const { renderDetail } = window.PhalanxOperatorDetail;
   const pageCount = count => count + " on this page";
-  const noPickupCaptain = "No live active Captain with pickup authority";
 
   function poll(refresh) {
     let lastActivity = performance.now();
@@ -109,7 +108,7 @@
    * delivery?: {mergeCommit, method?, mergedAt?} once GitHub shows the PR merged,
    * writer?: {state, runtime, captainId, sessionLink: {url, reason}, lastProgressAt?, progressNote?}.
    * Optional source.flags({signal}) resolves to {flags: [{kind, itemId?, executionId?, captainId?, reason,
-   * recovery, firstSeen, notifyOwner, sessionId?, retained?}], subjects?: {[executionId]: {title, repo, prUrl?}}},
+   * recovery, firstSeen, notifyOwner, sessionId?}], subjects?: {[executionId]: {title, repo, prUrl?}}},
    * which names flagged work outside the loaded pages, and source.captains({signal}) to {captains: [{id, sessionLink,
    * state, live, stale, heartbeatAt, wakeCount, compactionCount?, charterRevision?, focus, handoffNote?}]}.
    * source.detail({id, cursor, limit, signal}) resolves to
@@ -386,7 +385,6 @@
         state.overview.scoutNeeds = data.issue_scout_needs_owner || [];
         state.overview.captainlessPickup = data.captainless_pickup;
         if (!data.captainless_pickup) {
-          state.flagGroups.delete(pickupGroup);
           resetPickup();
         }
       }
@@ -398,7 +396,7 @@
     }
 
     async function loadPickup() {
-      if (!state.flagGroups.has(pickupGroup) || !source.pickupLinks) return;
+      if (!state.flagGroups.has(pickupGroup) || !state.overview.captainlessPickup || !source.pickupLinks) return;
       const target = state.pickup;
       const data = await guarded(target, signal =>
         source.pickupLinks({ cursor: target.cursors.at(-1), signal }));
@@ -620,8 +618,9 @@
           versionMismatch });
       const renderRow = (item, kind) => {
         const flags = flagsFor(index, item);
+        const escalated = kind === "needs" ? flags.filter(needsOwner) : [];
         const expanded = state.expanded === item.id && expandedWork === item;
-        const row = itemRow(item, kind, flags, now, { ...view, expanded, changedAt: state.changed.get(item.id) });
+        const row = itemRow(item, kind, escalated, now, { ...view, expanded, changedAt: state.changed.get(item.id) });
         const merge = mergeControl(item, flags);
         if (merge) row.append(merge);
         if (expanded) row.append(detailBox(item, flags, state.details.get(item.id)));
@@ -643,37 +642,26 @@
       const needs = [];
       const active = [];
       const queued = [];
-      const captainlessCount = state.overview.captainlessPickup ?? 0;
-      const grouped = new Set();
-      const heartbeat = [];
-      const showPickupGroup = captainlessCount > 0 && page === "home" && enabled.open;
-      for (const flag of state.flags.rows) {
-        if (!showPickupGroup || !flag.notifyOwner || flag.source !== "server") continue;
-        if (flag.kind === "no_live_captain") {
-          heartbeat.push(flag);
-          grouped.add(flag);
-        } else if (flag.kind === "pickup_blocked" &&
-          (flag.reason === noPickupCaptain || flag.reason?.startsWith(noPickupCaptain + "; "))) {
-          grouped.add(flag);
-        }
-      }
-      const shown = new Set(grouped);
+      // Only an escalated problem, or any problem while no Captain runs, reaches the owner.
+      const noCaptain = state.flags.rows.find(flag => flag.notifyOwner && flag.kind === "no_live_captain" &&
+        flag.source === "server");
+      const reopen = noCaptain ? state.flags.rows.filter(flag => flag.kind === "captain_app_recovery") : [];
+      const escalated = state.flags.rows.filter(flag => needsOwner(flag) && flag !== noCaptain);
+      const unhandled = noCaptain ? state.flags.rows.filter(flag => !escalated.includes(flag) && flag !== noCaptain && flagActor(flag) === "captain" &&
+        !["captain_stale", "reconciler_stale", "orphan_session", "captain_app_recovery"].includes(flag.kind)) : [];
+      const shown = new Set();
       for (const item of state.open.rows) {
-        const flags = flagsFor(index, item);
+        const own = flagsFor(index, item).filter(flag => escalated.includes(flag));
         const finalizationWait = item.status === "waiting_for_external" &&
           (item.resumeTrigger === "retry finalization" || item.resumeTrigger === "scheduled finalization retry");
-        if (item.finalizationStalled || item.status === "waiting_for_input" || item.status === "failed" ||
-          flags.some(flag => flag.notifyOwner && !grouped.has(flag))) needs.push(item);
-        else if (!finalizationWait && (item.status === "running" || (item.writer && item.writer.state !== "ended"))) active.push(item);
+        if (item.finalizationStalled || asksOwner(item) || own.length) {
+          needs.push(item);
+          for (const flag of own) shown.add(flag);
+        } else if (!finalizationWait && (item.status === "running" || (item.writer && item.writer.state !== "ended"))) active.push(item);
         else queued.push(item);
       }
-      for (const item of needs) for (const flag of flagsFor(index, item)) shown.add(flag);
-      // An owner notice brings along the other flags about its PR or item, so they stay one row.
-      const unshown = state.flags.rows.filter(flag => !shown.has(flag));
-      const notifyKeys = new Set(unshown.filter(flag => flag.notifyOwner).map(flag => flagKey(flag, subjects)));
-      const looseNotify = unshown.filter(flag => notifyKeys.has(flagKey(flag, subjects)));
-      for (const flag of looseNotify) shown.add(flag);
-      const otherFlags = state.flags.rows.filter(flag => !shown.has(flag));
+      const loose = escalated.filter(flag => !shown.has(flag));
+      const extraNeeds = new Set(loose.map(flag => flagKey(flag, subjects))).size + (noCaptain ? 1 : 0);
       const totals = state.overview.data;
 
       const sections = [];
@@ -709,11 +697,16 @@
           row.append(message);
           needContent.append(row);
         }
-        if (showPickupGroup) {
+        if (loose.length) needContent.append(...flagList(loose, "more-needs"));
+        if (noCaptain) {
+          const pickups = state.overview.captainlessPickup ?? 0;
+          const waiting = [pickups && pickups + (pickups === 1 ? " item" : " items"),
+            unhandled.length && unhandled.length + (unhandled.length === 1 ? " problem" : " problems")].filter(Boolean);
           const expanded = state.flagGroups.has(pickupGroup);
-          const disclosure = flagGroup(pickupGroup, captainlessCount + " waiting for a Captain", noPickupCaptain,
-            state.flagGroups, expanded && flagList([...state.pickup.rows, ...heartbeat], "more-pickup"));
-          if (expanded) {
+          const disclosure = flagGroup(pickupGroup, "No Captain is running",
+            "Start or resume a Captain" + (waiting.length ? " to handle " + waiting.join(" and ") : ""), state.flagGroups,
+            expanded && flagList([...reopen, ...(pickups ? state.pickup.rows : []), ...unhandled], "more-pickup"));
+          if (expanded && pickups) {
             if (state.pickup.failed || !state.pickup.updated || !state.pickup.rows.length) {
               disclosure.append(h("p", { text: state.pickup.failed ? "Could not load pickup waits."
                 : !state.pickup.updated ? "Loading pickup waits..." : "No pickup waits on this page." }));
@@ -721,12 +714,14 @@
             const navigation = pager("pickup", state.pickup, "pickup waits");
             if (navigation) disclosure.append(navigation);
           }
+          disclosure.classList.add("t-attn");
           needContent.append(h("div", { class: "rows flags" }, disclosure));
         }
-        if (looseNotify.length) needContent.append(...flagList(looseNotify, "more-needs"));
-        const needCount = needs.length + scoutNeeds.length;
-        if (!needCount && !looseNotify.length && !showPickupGroup) {
-          needContent.append(list([], state.open.updated ? "No work needing you on this page." : "Loading…", "items"));
+        if (state.flags.failed) needContent.append(h("p", { class: "warn",
+          text: "Could not check for problems that need you. Refresh to retry." }));
+        const needCount = needs.length + scoutNeeds.length + extraNeeds;
+        if (!needCount && !state.flags.failed) {
+          needContent.append(list([], state.open.updated ? "Nothing needs you on this page." : "Loading…", "items"));
         }
         sections.push(section("needs", "Needs you", pageCount(needCount + (needCount === 1 ? " item" : " items")),
           needCount ? "attn" : "", needContent));
@@ -749,7 +744,7 @@
           configured: "Scheduled", disabled: "Disabled" }[scout.state] || label(scout.state);
         const heading = h("h2", { id: "h-issue-scout" },
           h("span", { text: "GitHub issue scouting" }),
-          h("span", { class: "count" + (scout.state === "failed" ? " t-attn" : ""), text: statusLabel }),
+          h("span", { class: "count", text: statusLabel }),
           scout.counts.needs_owner ? h("span", { class: "count t-attn",
             text: scout.counts.needs_owner + " need owner approval" }) : null,
           h("span", { class: "scout-disclosure", text: "Details" }));
@@ -757,18 +752,12 @@
           h("details", { class: "scout-details", open: state.scoutOpen },
             h("summary", { "data-focus": "issue-scout" }, heading), content));
         if (scout.state === "failed") {
-          summary.append(h("p", { class: "warn", text:
+          summary.append(h("p", { class: "faint", text:
             (pass?.failure_kind && !pass.completed_at ? "Failure: " + pass.failure_kind +
               (pass.failure_status ? " (HTTP " + pass.failure_status + ")" : "") + ". " : "") +
             (scout.resume_trigger || "Recovery is required before scouting can continue.") }));
         }
         sections.push(summary);
-      }
-      if (page === "home" && enabled.flags) {
-        sections.push(section("flags", "Flags", otherFlags.length,
-          otherFlags.some(flag => !["queue_backlogged", "deployed"].includes(flag.kind)) ? "wait" : "",
-          otherFlags.length ? h("div", {}, flagList(otherFlags, "more-flags"))
-            : h("p", { class: "empty", text: state.flags.failed ? "Flags unavailable." : "No flags. Nothing has drifted." })));
       }
       if (page === "home" && enabled.captains) {
         const live = state.captains.rows.filter(captain => captain.live).length;
@@ -792,7 +781,7 @@
             list(ended.map(captain => captainRow(captain, titles, now)), "", "captains"));
           content.append(group);
         }
-        sections.push(section("captains", "Captains", live + "/" + state.captains.rows.length, live ? "" : "attn",
+        sections.push(section("captains", "Captains", live + "/" + state.captains.rows.length, noCaptain ? "attn" : "",
           content));
       }
       if (page === "home" && enabled.open) sections.push(section("active", "Active", pageCount(active.length), "",
@@ -841,13 +830,14 @@
       syncClock(body);
       body.replaceChildren(...sections);
       if (page === "home") {
+        // The server counts questions, stalled reports and approvals; escalated problems come from the flag list.
+        const needsYou = totals ? totals.needs_you + extraNeeds +
+          needs.filter(item => !item.finalizationStalled && !asksOwner(item)).length : 0;
         counts.setAttribute("aria-label", "Global workspace summary");
         counts.replaceChildren(
-          h("li", { class: totals?.needs_you ? "t-attn" : "" }, h("strong", { text: totals ? String(totals.needs_you) : "—" }), " needs you"),
+          h("li", { class: needsYou ? "t-attn" : "" }, h("strong", { text: totals ? String(needsYou) : "—" }), " needs you"),
           h("li", {}, h("strong", { text: totals ? String(totals.running) : "—" }), " running"),
           h("li", {}, h("strong", { text: totals ? String(totals.queued + totals.blocked + totals.waiting_on_checks) : "—" }), " queued and waiting"),
-          enabled.flags ? h("li", { class: state.flags.rows.some(flag => flag.notifyOwner || !["queue_backlogged", "deployed"].includes(flag.kind)) ? "t-wait" : "" },
-            h("strong", { text: String(state.flags.rows.length) }), " flags") : null,
           enabled.captains ? h("li", {}, h("strong", { text: state.captains.rows.filter(captain => captain.live).length + "/" + state.captains.rows.length }), " Captains live") : null);
         if (state.overview.failed) counts.append(h("li", { class: "warn", text: "Global counts unavailable. Refresh to retry." }));
       }

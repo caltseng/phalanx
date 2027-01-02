@@ -440,7 +440,7 @@ class WakeBackoffTest(unittest.TestCase):
             "recent writer progress": {"items": [self.item(writer={
                 "state": "busy", "confirmed_at": old, "last_progress_at": new})]},
             "pickup candidates": {"items": [self.item(eligible=True)]},
-            "new owner questions": {"items": [self.item(status="waiting_for_input", wait_age=60)]},
+            "new questions": {"items": [self.item(status="waiting_for_input", wait_age=60)]},
             "new flags": {"flags": [{"first_seen": new}]},
             "Captain is ending": {"state": "ending"},
         }
@@ -470,12 +470,12 @@ class WakeBackoffTest(unittest.TestCase):
 
         stale = self.recommend(items=[question], flags=[orphan, orphan])
         self.assertTrue(stale["actionable"])
-        self.assertIn("new owner questions", stale["reason"])
+        self.assertIn("new questions", stale["reason"])
         self.assertNotIn("new flags", stale["reason"])
 
         forward = self.recommend(items=[question], flags=[changed_flag, orphan, orphan])
         reversed_order = self.recommend(items=[question], flags=[orphan, changed_flag, orphan])
-        self.assertEqual(forward["reason"], "new owner questions, new flags")
+        self.assertEqual(forward["reason"], "new questions, new flags")
         self.assertEqual(forward, reversed_order)
 
     def test_next_wake_audits_quiet_open_work_and_escalates_questions(self):
@@ -500,7 +500,7 @@ class WakeBackoffTest(unittest.TestCase):
             since=timedelta(minutes=5))
         self.assertTrue(due_question["actionable"])
         self.assertEqual(due_question["step_seconds"], shift.WAKE_STEPS_SECONDS[0])
-        self.assertIn("owner question escalation due", due_question["reason"])
+        self.assertIn("question escalation due", due_question["reason"])
 
         already_overdue = self.recommend(items=[
             self.item(status="waiting_for_input",

@@ -89,7 +89,7 @@ func TestSyntheticStatusReadWorkload(t *testing.T) {
 			})
 		}},
 		{"overdue", func() error {
-			return app.Store.Read(context.Background(), func(tx storage.Tx) error { _, err := activeOverdueFlags(tx, now, nil, ""); return err })
+			return app.Store.Read(context.Background(), func(tx storage.Tx) error { _, err := activeOverdueFlags(tx, now, nil, nil, ""); return err })
 		}},
 		{"captains", func() error { _, err := app.Captains(context.Background(), 100); return err }},
 		{"flags", func() error { _, err := app.Flags(context.Background()); return err }},

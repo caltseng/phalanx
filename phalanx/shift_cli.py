@@ -15,6 +15,7 @@ from .charter import ShiftError, delegated_intake, load_charter, load_config
 from .client_check import client_check, client_mismatch
 from .codex_rpc import endpoint as codex_endpoint
 from .file_lock import wait_file_lock
+from .flag_actions import escalate, review_flag
 from .json_utils import print_json
 from .maintenance import (
     DAILY_LIMIT, exact_reclaim, maintenance, maintenance_status, reconcile_maintenance,
@@ -155,6 +156,23 @@ def configure_shift_parser(shift):
     delivered.add_argument("--version", type=int, help="pin to this inspected execution version")
     delivered.add_argument("--repair", action="store_true",
                            help="repair a cancelled execution whose merge is verified")
+    escalated = actions.add_parser(
+        "escalate", parents=[shared],
+        help="put a problem only the owner can settle in their Needs you list, or --clear it")
+    escalated.add_argument("--captain", required=True)
+    escalated.add_argument("--item", required=True)
+    escalated.add_argument("--execution", required=True)
+    escalated.add_argument("--reason", help="what is wrong and why no Captain, writer or retry can fix it")
+    escalated.add_argument("--action", help="exactly what the owner needs to do")
+    escalated.add_argument("--clear", action="store_true")
+    review = actions.add_parser(
+        "review-flag", parents=[shared],
+        help="record the outcome of reviewing a past merge flag; removes the open flag and keeps the record")
+    review.add_argument("--captain", required=True)
+    review.add_argument("--item", required=True)
+    review.add_argument("--execution", required=True)
+    review.add_argument("--kind", required=True, help="the flag's kind, for example merge_outside_check_in_target")
+    review.add_argument("--outcome", required=True, help="what you verified and concluded")
     end = actions.add_parser("handoff", parents=[shared],
                              help="start ending this shift and get the successor's name and kickoff")
     end.add_argument("--captain", required=True)
@@ -788,6 +806,10 @@ def run_shift(args):
                 "captain_id": args.captain, "action": args.action, "reason": args.reason}),
             "hold": lambda: _hold_command(api, args),
             "record-delivery": lambda: _record_delivery_command(api, config, args),
+            "escalate": lambda: escalate(api, args.item, args.execution, reason=args.reason,
+                                         action=args.action, clear=args.clear),
+            "review-flag": lambda: review_flag(api, args.item, args.execution, args.kind, args.outcome,
+                                               captain_id=args.captain),
             "handoff": lambda: {**shift.handoff(api, charter, args.captain, args.note,
                 _shift_command(config, args.config, home)), "maintenance": maintenance_status(config)},
             "cleanup-handoff": lambda: cleanup_handoff(api, args.captain),

@@ -60,6 +60,14 @@ When the trigger fires or the owner lifts the hold, the writer runs `phx work wa
 item requeues at the same stage and the bound writer continues with `phx work next`. Re-record
 a changed reason or trigger with the same command.
 
+### Holds and overdue work
+
+Held work shows its hold reason instead of `active_overdue`. This covers the holds above, the
+delivery hold below while the writer has no Building slot, and a live Captain's `held` action
+on the current version of queued or waiting work. The hold must name a responsible role and a
+reason, as `--actor` and `--reason` record them; otherwise the work stays flagged. A Captain's
+`held` action lapses when that Captain is no longer live.
+
 ### Failing required checks
 
 Writers classify a red required check against their diff before debugging, following the
@@ -202,6 +210,7 @@ It raises `independent_review_gate_violation` for the Captain if required approv
 be verified before GitHub's merge timestamp. This flags missing evidence, not the actor;
 later review cannot retroactively satisfy the gate. If a verdict that changes approval falls
 within GitHub's reported merge second, it raises `independent_review_order_uncertain` instead.
+Either flag stays open until someone [records the review outcome](work-items.md#review-a-flagged-merge).
 The pre-merge command does not control external GitHub clients.
 For source-issue items, `phx work pre-merge` also checks the exact local commit for a
 parseable full-delivery declaration and issue fingerprint using the reconciler's parser.

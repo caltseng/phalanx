@@ -54,6 +54,8 @@ func operatorNextStepFor(row storage.OperatorRow, state State, decision *PickupD
 		return step("Saving the final report keeps failing", "The owner checks storage and retries saving the report", owner)
 	case state.PendingOutput != nil:
 		return step("Phalanx is saving the final report", "Phalanx retries saving it automatically", server)
+	case state.Status == WaitingForInput && state.Wait != nil && state.Wait.Trigger == captainReply:
+		return step(state.Wait.Reason, "A Captain gives direction, or escalates it to the owner", captain)
 	case state.Status == WaitingForInput:
 		return step("The writer asked the owner a question", "The owner answers the open question", owner)
 	case row.BlockedCount > 0:
@@ -76,6 +78,9 @@ func operatorNextStepFor(row storage.OperatorRow, state State, decision *PickupD
 			summary += ": " + state.Wait.Reason
 		}
 		return writerStep(summary, "confirms it is resolved and resumes work")
+	case current.Pickup.Holds[row.ID] != "" && (decision == nil || decision.Code == "held"):
+		return step("A Captain is holding this item: "+current.Pickup.Holds[row.ID],
+			"The Captain releases the hold or starts it", captain)
 	case row.Status == "queued" && !live && decision != nil:
 		return queuedStep(row, *decision, current, step, captain, owner)
 	case live && present(row.BuildingRequestedAt) && !boolValue(row.WriterBuilding):
@@ -127,12 +132,6 @@ func queuedStep(row storage.OperatorRow, decision PickupDecision, current operat
 	case "retry":
 		return step("A retry is scheduled for "+automaticISO(time.UnixMilli(*row.RetryAt).UTC()),
 			"At that time a Captain can start it again", captain)
-	case "held":
-		summary := "A Captain is holding this item"
-		if decision.Reason != nil && *decision.Reason != "" {
-			summary += ": " + *decision.Reason
-		}
-		return step(summary, "The Captain releases the hold or starts it", captain)
 	case "not_ready":
 		summary := "Not scheduled to start yet"
 		if row.ReadySince != nil {

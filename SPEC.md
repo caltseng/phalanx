@@ -100,8 +100,8 @@ Operational detail lives in its canonical home:
   nothing on GitHub.
 - Optional `post_merge_check` observes required CI or deployment on the delivered merge commit for up to
   24 hours, stopping on success; a failure is observed until that commit or a later base-branch
-  commit containing it passes, and the passing commit is recorded. Pending/failed/deployed/missing
-  are flags, not stages or delivery gates. Rechecks replace the latest signal; changed/removed config retires old
+  commit containing it passes, and the passing commit is recorded. The result shows on the closed
+  item; only a failed check, or one still pending after 24 hours, raises a flag. Neither is a stage or delivery gate. Rechecks replace the latest signal; changed/removed config retires old
   signals without extra provider reads.
 
 ## Dispatch and execution
@@ -174,7 +174,7 @@ Deployment and adoption use [the deployment guide](docs/deployment.md#standing-a
 | `development` | Candidate committed with repository checks performed. | Retry transient failures or ask a focused question; preserve local work. |
 | `self_review` | Exact candidate reviewed against scope and repository rules. | Findings return to development; bound repeated no-progress cycles. |
 | `publication` | Writer pushes/opens or reuses one PR at the explicit base, honoring target and draft ceiling; submits primary URL. | Reconcile uncertain effects before repeating writes. Never reuse a PR merged by an earlier execution. |
-| `delivery` | Trusted reconciler verifies requested draft, ready or merged output. | Writer fixes failing checks, feedback/conflicts on the same PR; closed without merge asks for input. |
+| `delivery` | Trusted reconciler verifies requested draft, ready or merged output. | Writer fixes failing checks, feedback/conflicts on the same PR; closed without merge asks a Captain for direction. |
 | `report_drafting` | Content-addressed Markdown draft stored. | Preserve evidence and handoff. |
 | `report_review` | Exact stored draft and supporting evidence verified. | Return findings and reviewed revision to drafting. |
 | `report_storage` | Reviewed artifact and terminal reference committed atomically. | Server retries storage independently, without redrafting. |
@@ -184,8 +184,9 @@ conflict satisfies ready-only work. Checked-in work records that milestone and w
 GitHub merging. A verified merge by anyone, via merge/squash/rebase, into the target completes
 either target, including draft-mode work. Record exact final head, merge commit, time and
 verified method. An owner merge after ready-only completion releases check-in dependents.
-A verified primary PR merge raises an informational flag if the execution target is not
-`checked_in` at reconciliation. The flag does not attribute the merge or change delivery.
+A verified primary PR merge raises a flag for review if the execution target is not
+`checked_in` at reconciliation. The flag does not attribute the merge or change delivery, and
+closes when a Captain or the owner [records the outcome](docs/work-items.md#review-a-flagged-merge).
 A merge into another base needs an owner decision. Never replace a closed primary PR silently.
 
 **D1:** writers perform Git/GitHub writes under repository rules and credentials.
@@ -206,7 +207,8 @@ The reconciler uses its own minimal `reconciler.json`, not an execution-runner c
   An owner-directed [work hold](docs/writer-operations.md#work-holds-before-delivery) before
   delivery is excluded, along with pickup, until it is cleared. A delivery execution waiting
   on a [recorded external hold](docs/writer-operations.md#delivery-blockers) without Building
-  capacity is likewise excluded from overdue accounting and `no_progress`.
+  capacity is likewise excluded from overdue accounting and `no_progress`. A hold without a
+  [named owner and reason](docs/writer-operations.md#holds-and-overdue-work) stays flagged.
 - Results require the current writer binding, attempt, stage and expected version. A
   writer token has no timed expiry. Ended/replaced writers and stale attempts cannot submit.
   Retryable mutations are idempotent; reconcile uncertain remote effects first.
@@ -385,8 +387,8 @@ static owner/runner credentials; ship multi-user features in separate slices.
 ## Operator view
 
 Scribe is the paginated local board: open work first, then recently closed and full history,
-with stage/status, repo, age, wait reason/action, writer/session, PR, flags, timelines and stored
-reports, plus dashboard-authorized intake and writer-limit settings. Actionable input is highlighted.
+with stage/status, repo, age, wait reason/action, writer/session, PR, timelines and stored
+reports, plus dashboard-authorized intake and writer-limit settings. Only what the owner must settle is highlighted.
 Routes, local-board authorization, form and rendering rules live in [DASHBOARD.md](DASHBOARD.md),
 [the operator work board](docs/work-items.md#operator-work-board) and [the API reference](docs/api.md).
 

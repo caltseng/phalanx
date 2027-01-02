@@ -851,6 +851,79 @@ class WriterDeliveryTest(WriterBase, unittest.TestCase):
                 if flags:
                     self.assertIn(PR_URL, flags[0]["reason"])
                     self.assertIn(target, flags[0]["reason"])
+                    self.assertIn("review-flag", flags[0]["recovery"])
+
+    def test_merge_violations_stay_open_until_a_captain_or_the_owner_records_a_review(self):
+        for reviewer, token in (("captain", RUNNER), ("owner", OWNER)):
+            with self.subTest(reviewer=reviewer):
+                binding, writer = self.publish("ready_for_check_in")
+                binding = self.submit(writer, binding, pr_url=PR_URL)
+                self.observe(binding, state="closed", merged=True, merge_commit=MERGE)
+                item, execution = binding["item_id"], binding["id"]
+                key = {"kind": "merge_outside_check_in_target", "item_id": item, "execution_id": execution}
+                kinds = lambda: [flag["kind"] for flag in self.ok("/v1/flags", OWNER)["flags"]
+                                 if flag["execution_id"] == execution]
+                route = f"/v1/items/{item}/executions/{execution}/flag-review"
+                body = {"kind": key["kind"], "outcome": "The owner merged it on purpose",
+                        "captain_id": self.captain["id"] if reviewer == "captain" else None}
+                self.ok("/v1/flags/clear", RUNNER, key, 409)
+                self.ok(route, RUNNER, dict(body, captain_id=None), 403)
+                self.ok(route, token, dict(body, outcome=" "), 422)
+                self.ok(route, token, dict(body, kind="deployment_failed"), 409)
+                self.assertEqual(kinds(), [key["kind"]])
+                self.assertEqual(self.ok(route, token, body)["outcome"], body["outcome"])
+                self.assertEqual(kinds(), [])
+                self.ok(route, token, body, 404)
+                # Observing the same merge again never reopens it.
+                self.observe(binding, state="closed", merged=True, merge_commit=MERGE, additions=17)
+                self.assertEqual(kinds(), [])
+                event, = [event for event in self.ok(f"/v1/items/{item}/executions/{execution}/timeline", OWNER)
+                          if event["event"] == "merge_flag_reviewed"]
+                self.assertEqual((event["details"]["kind"], event["details"]["outcome"], event["details"]["captain_id"]),
+                                 (key["kind"], body["outcome"], body["captain_id"]))
+                self.assertIn(PR_URL, event["details"]["flag_reason"])
+                shown = self.ok(f"/v1/operator/executions/{execution}/timeline", OWNER)["events"]
+                self.assertTrue(any(body["outcome"] in (row["reason"] or "") for row in shown))
+
+    def test_recorded_holds_replace_the_overdue_flag_only_with_a_reason_and_an_owner(self):
+        publication, token = self.publish("checked_in")
+        delivery = self.submit(token, publication, pr_url=PR_URL)
+        execution = delivery["id"]
+        with write_transaction(self.path) as db:
+            db.execute("UPDATE attempts SET started_at=? WHERE execution_id=?",
+                       ((datetime.now(UTC) - timedelta(hours=3)).isoformat(timespec="microseconds"), execution))
+
+        def overdue():
+            return [flag["reason"] for flag in self.ok("/v1/flags", RUNNER)["flags"]
+                    if flag["kind"] == "active_overdue" and flag["execution_id"] == execution]
+
+        def shown():
+            return self.ok(f"/v1/operator/executions/{execution}/timeline", OWNER)["item"]
+
+        route = f"/v1/items/{delivery['item_id']}/executions/{execution}/result"
+        self.assertEqual(len(overdue()), 1)
+        for reason, flagged in (("Waiting", True), (": Waiting", True), ("Release manager: freeze ends Monday", False)):
+            delivery = self.ok(route, token, {
+                "stage": "delivery", "expected_version": delivery["version"], "outcome": "external_wait",
+                "wait": {"reason": reason, "trigger": "The freeze ends"}})
+            with self.subTest(reason=reason):
+                self.assertEqual(bool(overdue()), flagged)
+                self.assertEqual(shown()["wait_reason"], reason)
+                if flagged:
+                    self.assertIn("names no responsible owner or reason", overdue()[0])
+        delivery = self.ok(route, token, {"stage": "delivery", "expected_version": delivery["version"],
+                                          "outcome": "external_wait", "wait": None})
+        self.assertEqual(len(overdue()), 1)
+        self.ok(f"/v1/items/{delivery['item_id']}/captain-actions", RUNNER, {
+            "captain_id": self.captain["id"], "action": "held", "reason": "Merge after the release"}, 201)
+        self.assertEqual(overdue(), [])
+        self.assertEqual(shown()["wait_reason"], "Merge after the release")
+        self.assertIn("Merge after the release", shown()["next_step"]["summary"])
+        # A hold lapses with its Captain, so nobody owns it any more.
+        with write_transaction(self.path) as db:
+            db.execute("UPDATE captains SET heartbeat_at=? WHERE id=?",
+                       ((datetime.now(UTC) - timedelta(days=2)).isoformat(timespec="microseconds"), self.captain["id"]))
+        self.assertEqual(len(overdue()), 1)
 
     def test_steered_check_in_waits_for_required_checks_and_records_the_merge(self):
         binding, token = self.publish("ready_for_check_in")
@@ -1099,15 +1172,14 @@ class WriterDeliveryTest(WriterBase, unittest.TestCase):
         completed = self.ok(f"/v1/items/{binding['item_id']}", OWNER)["execution"]
         self.assertEqual(completed["state"]["status"], "completed")
         self.ok("/v1/writer", token, code=401)
-        for state, kind in (("pending", "deployment_pending"), ("failed", "deployment_failed"),
-                            ("deployed", "deployed"), ("pending", "deployment_pending")):
+        for state, kinds in (("pending", []), ("failed", ["deployment_failed"]), ("deployed", []), ("pending", [])):
             body["deployment"]["state"] = state
             observe()
             self.assertFalse(observe()["recorded"])
             found = [flag for flag in self.ok("/v1/flags", OWNER)["flags"]
                      if flag["execution_id"] == binding["id"]]
-            self.assertEqual([flag["kind"] for flag in found], [kind])
-            self.assertIn(MERGE, found[0]["reason"])
+            self.assertEqual([flag["kind"] for flag in found], kinds)
+            self.assertTrue(all(MERGE in flag["reason"] for flag in found))
             self.assertEqual(self.ok(f"/v1/items/{binding['item_id']}", OWNER)["execution"], completed)
             page = self.ok("/v1/operator/executions?kind=closed", OWNER)
             self.assertEqual((page["items"][0]["outcome"], page["items"][0]["delivery"]["merge_commit"]),
@@ -1116,9 +1188,7 @@ class WriterDeliveryTest(WriterBase, unittest.TestCase):
         # A later commit's pass is recorded with the commit that ended the failure.
         recovered = dict(body["deployment"], state="deployed", recovered_by=OTHER)
         observe(deployment=recovered)
-        flag, = [flag for flag in self.ok("/v1/flags", OWNER)["flags"] if flag["execution_id"] == binding["id"]]
-        self.assertEqual(flag["kind"], "deployed")
-        self.assertIn(OTHER, flag["reason"])
+        self.assertFalse([flag for flag in self.ok("/v1/flags", OWNER)["flags"] if flag["execution_id"] == binding["id"]])
         self.assertEqual(self.ok("/v1/operator/executions?kind=closed", OWNER)["items"][0]["deployment"], recovered)
         for invalid in (dict(recovered, state="failed"), dict(recovered, recovered_by=MERGE),
                         dict(recovered, recovered_by="short")):
@@ -1129,7 +1199,7 @@ class WriterDeliveryTest(WriterBase, unittest.TestCase):
         stale = dict(body, deployment=dict(body["deployment"], state="failed"),
                      observed_at=(datetime.now(UTC) - timedelta(minutes=5)).isoformat())
         self.ok(path + "/github-observation", RUNNER, stale)
-        self.assertIn("deployment_pending", {flag["kind"] for flag in self.ok("/v1/flags", OWNER)["flags"]})
+        self.assertFalse([flag for flag in self.ok("/v1/flags", OWNER)["flags"] if flag["execution_id"] == binding["id"]])
         # A closed execution only accepts its own delivered PR, head and merge commit.
         for fields, code in (
             ({"deployment": None}, 409),
@@ -1194,13 +1264,16 @@ class WriterDeliveryTest(WriterBase, unittest.TestCase):
                 self.assertEqual(ready["status"], ready_status)
                 self.assertEqual(ready["ready_revision"], {"head": HEAD, "base": BASE})
 
-    def test_closed_pr_asks_the_owner(self):
+    def test_closed_pr_asks_a_captain(self):
         binding, token = self.publish("checked_in")
         binding = self.submit(token, binding, pr_url=PR_URL)
         closed = self.observe(binding, state="closed")
         self.assertEqual((closed["state"]["status"], closed["state"]["wait"]["trigger"]),
-                         ("waiting_for_input", "owner reply"))
-
+                         ("waiting_for_input", "Captain reply"))
+        sections = self.ok("/v1/operator/overview", OWNER)["sections"]
+        self.assertEqual((sections["needs_you"], sections["waiting_on_checks"]), (0, 1))
+        (row,) = self.ok("/v1/operator/executions?kind=open", OWNER)["items"]
+        self.assertEqual(row["next_step"]["actor"]["kind"], "captain")
 
     def test_off_base_merge_strands_unmet_pr_dependencies(self):
         for target, milestone in (("ready_for_check_in", "checked_in"),

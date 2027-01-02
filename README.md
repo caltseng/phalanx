@@ -112,7 +112,7 @@ run in your configured runtime on an execution host with the required checkouts.
 | Component | Responsibility |
 | --- | --- |
 | **Backend: Go HTTP API with SQLite or PostgreSQL 17** | Authenticated persistence for work state, fenced attempts, history and outputs; queue mutations stay server-owned. Runs on the operator machine; the maintainer's instance is operator-hosted on Google Cloud Run + Cloud SQL ([storage and deployment modes](#storage-and-deployment-modes)). |
-| **Scribe dashboard** | Browser work board at `/operator/`: create work, follow timelines, answer questions and inspect flags and dispatch settings. Its **Endpoint** indicator shows the API origin in use, labelled Local or Cloud ([Home](DASHBOARD.md#home)). |
+| **Scribe dashboard** | Browser work board at `/operator/`: create work, follow timelines, see what needs you, answer questions and change dispatch settings. Its **Endpoint** indicator shows the API origin in use, labelled Local or Cloud ([Home](DASHBOARD.md#home)). |
 | **Local Captain chat** | Native session in your agent runtime that reads the charter and runtime inventory, prepares worktrees, registers writers and coordinates recovery. |
 | **Writer sessions** | Visible, steerable native sessions that implement, check, self-review, publish and fix their primary PR through delivery. |
 | **Execution host** | Holds local checkouts, isolated item worktrees, prepared checks environments and private Git and scoped writer credentials. |

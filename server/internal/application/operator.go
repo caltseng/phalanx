@@ -78,7 +78,11 @@ func operatorWait(row storage.OperatorRow, state State, now time.Time, current o
 		state.Status == WaitingForExternal && state.ExternalHold != nil) {
 		return state.Wait, since, nil, nil
 	}
-	if row.Status == "queued" && (row.WriterID == nil || row.WriterEndedAt != nil) {
+	writerless := row.WriterID == nil || row.WriterEndedAt != nil
+	if hold := current.Pickup.Holds[row.ID]; hold != "" && !(row.Status == "queued" && writerless) {
+		return &Wait{hold, "A Captain releases the hold, records another action or the version changes"}, since, nil, nil
+	}
+	if row.Status == "queued" && writerless {
 		decision, err := pickupDecisionForState(storage.QueueProjection{ID: row.ID, ItemID: row.ItemID, RepositoryID: row.RepositoryID,
 			Stage: row.Stage, ReadySince: row.ReadySince, RetryAt: row.RetryAt,
 			DependencyWait: row.DependencyWait}, state, now, current.Pickup)
@@ -132,9 +136,6 @@ func operatorWait(row storage.OperatorRow, state State, now time.Time, current o
 				return nil, nil, nil, errors.New("Retry time is outside datetime range")
 			}
 			return &Wait{"Retry scheduled for " + automaticISO(at), "The retry delay elapses"}, since, nil, nil
-		}
-		if hold := current.Pickup.Holds[row.ID]; hold != "" {
-			return &Wait{hold, "A Captain launches it, records another action or the version changes"}, since, nil, nil
 		}
 	}
 	if row.Status == "running" && state.Stopping == nil && present(row.WriterID) &&

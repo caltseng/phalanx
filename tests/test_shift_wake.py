@@ -423,10 +423,38 @@ class ShiftWakeTest(ShiftFixture, unittest.TestCase):
         self.item(goal=f"Quarantine and investigate {kind}")
         self.assertEqual(actions(), [])
 
-    def test_only_a_failed_or_missing_post_merge_check_requires_captain_action(self):
+    def test_escalated_problem_notifies_the_owner_until_a_captain_clears_it(self):
+        captain = shift.start(self.api, self.charter, "escalating", config=self.config)["captain"]["id"]
+        item = self.item()
+        command = ["escalate", "--captain", captain, "--item", item["id"], "--execution", item["execution"]["id"]]
+
+        def escalated():
+            return [flag for flag in self.api("/v1/flags")["flags"] if flag["kind"] == "owner_action"]
+
+        raised = self.shift_cli(*command, "--reason", "Three repairs failed", "--action", "Choose a branch to keep")
+        self.assertEqual(raised.returncode, 0, raised.stderr)
+        flag, = escalated()
+        self.assertTrue(flag["notify_owner"])
+        self.assertEqual((flag["reason"], flag["recovery"]), ("Three repairs failed", "Choose a branch to keep"))
+        action, = required_flag_actions([flag], [], captain)
+        self.assertIn("--clear", action["instruction"])
+        self.assertEqual(self.shift_cli(*command, "--clear").returncode, 0)
+        self.assertEqual(escalated(), [])
+        self.assertNotEqual(self.shift_cli(*command, "--reason", "No action").returncode, 0)
+
+    def test_captain_reviews_a_past_merge_flag_from_the_command_line(self):
+        captain = shift.start(self.api, self.charter, "reviewing", config=self.config)["captain"]["id"]
+        item = self.item()
+        result = self.shift_cli("review-flag", "--captain", captain, "--item", item["id"],
+                                "--execution", item["execution"]["id"],
+                                "--kind", "independent_review_gate_violation", "--outcome", "Merged by the owner")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("flag-review", result.stderr, "The command reaches the server, which has no such flag to review")
+
+    def test_failed_and_missing_post_merge_checks_require_captain_action(self):
         flags = [{"source": "server", "kind": kind, "item_id": "item", "execution_id": kind,
                   "reason": f"Tests on merge commit {'a' * 40}", "recovery": "Inspect"}
-                 for kind in ("deployed", "deployment_pending", "deployment_failed", "deployment_missing")]
+                 for kind in ("deployment_failed", "deployment_missing")]
         actions = required_flag_actions(flags, [], "captain")
         self.assertEqual([action["flag"]["kind"] for action in actions], ["deployment_failed", "deployment_missing"])
         self.assertIn("fix or revert", actions[0]["instruction"])
@@ -466,14 +494,12 @@ class ShiftWakeTest(ShiftFixture, unittest.TestCase):
         actions, flags = wake()
         self.assertIn("orphan", actions)
         self.assertNotIn("predecessor", actions)
-        retained, = [flag for flag in flags if flag.get("retained")]
-        self.assertEqual(retained["session_id"], "predecessor")
-        self.assertFalse(retained["notify_owner"])
+        self.assertNotIn("predecessor", {flag.get("session_id") for flag in flags})
         with write_transaction(self.database) as db:
             db.execute("UPDATE writers SET ended_at=? WHERE id=?", (datetime.now(UTC).isoformat(), writer))
         actions, flags = wake()
         self.assertIn("predecessor", actions)
-        self.assertFalse(any(flag.get("retained") for flag in flags))
+        self.assertIn("Retention is no longer verified", actions["predecessor"]["flag"]["recovery"])
         self.item(goal=f"Investigate the orphan session {actions['orphan']['remedy_reference']}")
         actions, _ = wake()
         self.assertNotIn("orphan", actions)
@@ -1136,7 +1162,7 @@ class ShiftWakeTest(ShiftFixture, unittest.TestCase):
             self.assertEqual(replay["wake_at"], old)
         after = shift.wake(self.api, self.charter, captain_id, config=self.config)["next_wake"]
         self.assertEqual(after["step_seconds"], shift.WAKE_STEPS_SECONDS[0])
-        self.assertTrue({"writer confirmation pending", "new owner questions", "new flags"}
+        self.assertTrue({"writer confirmation pending", "new questions", "new flags"}
                         .issubset(after["reason"].split(", ")), after)
         still_waiting = writer_api("/v1/writer")
         self.assertEqual(still_waiting["version"], waiting["version"])

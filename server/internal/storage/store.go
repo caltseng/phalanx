@@ -76,7 +76,7 @@ type Tx interface {
 	RegisteredSessionReferences() ([]SessionReference, error)
 	ArchivedSessions(sessionIDs []string) (map[string]bool, error)
 	UnresolvedArchives(limit int) ([]UnresolvedArchive, error)
-	ActiveOverdue(cutoff, executionID string, limit int) ([]ActiveWorkProjection, error)
+	ActiveOverdue(cutoff, executionID string) ([]ActiveWorkProjection, error)
 	ObservationProjections(executionID string) ([]ObservationProjection, error)
 	ReconcilerHeartbeats() ([]ReconcilerHeartbeat, error)
 	Execution(itemID, executionID string) (Execution, error)
@@ -89,6 +89,7 @@ type Tx interface {
 	UpdateExecution(id string, version int64, state, now string, readySince, retryAt *int64, retryCount int64) error
 	RecordHistory(id string, version int64, attemptID *string, event, details, state, now string) error
 	AppendAuditEvent(row Execution, event, details, now string) error
+	MergeFlagReviewed(executionID, kind string) (bool, error)
 	IndependentReviewRequired(executionID string) (bool, error)
 	IndependentReviewApproved(executionID, prURL, head string, before *string) (bool, error)
 	LatestIndependentReview(executionID, prURL, head string) (*ReviewVerdict, error)

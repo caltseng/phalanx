@@ -156,7 +156,10 @@ func (a *App) WriterPreMerge(ctx context.Context, writerID string, request contr
 	return map[string]any{"passed": true, "pr_url": request.PRURL, "head": request.Head}, nil
 }
 
-const independentReviewGateViolation = "independent_review_gate_violation"
+const (
+	independentReviewGateViolation  = "independent_review_gate_violation"
+	independentReviewOrderUncertain = "independent_review_order_uncertain"
+)
 
 func preMergeApproval(tx storage.Tx, executionID, url, head string, mergedAt time.Time) (approved, uncertain bool, err error) {
 	cutoff := timestamp(mergedAt)
@@ -183,7 +186,7 @@ func flagUnreviewedMerge(tx storage.Tx, itemID, executionID, url string, pull *c
 			return err
 		}
 		if uncertain {
-			kind = "independent_review_order_uncertain"
+			kind = independentReviewOrderUncertain
 			reason = url + " merged head " + pull.HeadSHA + " in the same reported second as a verdict that changed its approval status"
 		} else if approved {
 			return nil
@@ -192,11 +195,10 @@ func flagUnreviewedMerge(tx storage.Tx, itemID, executionID, url string, pull *c
 	if covered && kind == independentReviewGateViolation {
 		return nil
 	}
-	_, err = tx.RaiseFlag(storage.FlagRecord{
+	return raiseMergeFlag(tx, storage.FlagRecord{
 		Kind: kind, ItemID: itemID, ExecutionID: executionID,
 		Reason:    reason,
 		Recovery:  "The Captain verifies who authorized the merge and reviews the exact merged head; a later review does not satisfy the pre-merge gate",
 		FirstSeen: stamp, UpdatedAt: stamp,
 	})
-	return err
 }
