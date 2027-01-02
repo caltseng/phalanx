@@ -143,7 +143,26 @@ the terminal fallback and a terminal-to-app Captain handoff.
 | `app-or-terminal` starts the terminal writer after a refusal | Not run |
 | Captain and writer exchange a message | Not run |
 | Terminal Captain hands over with a live writer | Not run |
-| Archiving a session at a disposable Git worktree that the app didn't create keeps the worktree and its ignored files | Not run |
+| Archiving a session at a disposable Git worktree that the app didn't create keeps the worktree and its ignored files | [Not run](#closing-finished-writers-2027-01-02) |
+
+## Closing finished writers (2027-01-02)
+
+Run on Windows with Claude Code 2.1.356 and Windows Terminal, in disposable worktrees of this repository:
+
+| Check | Result |
+| --- | --- |
+| Close request to the window of an idle terminal session started through a launcher script | The client, launcher and client record were gone within a second; transcript and worktree kept |
+| Same request without naming the launcher | Refused: the window ran another program |
+| Inspecting a Claude session in the desktop app's own terminal pane | Refused: not a recognized terminal window |
+| Listing the consoles of a window with a split tab and a second tab that was never shown | All three were found; the close check refuses that window |
+| `claude stop` on an idle background session, whose command line named its full session ID | Process and client record gone; conversation, transcript and worktree kept. A second stop also succeeded |
+| Archiving a desktop app session at a disposable worktree | **Not run.** The app refused to start a session in another folder from a turn its user didn't begin |
+
+The app's archive tool says that it cleans up the session's worktree by default and can delete ignored
+files for good, so app sessions stay open. To settle it, the owner asks an app session to start one
+in a disposable worktree with `use_worktree` false, archives it, and checks the folder and an ignored
+file. **Also not run:** closing a real session on macOS or Linux, and a complete Phalanx writer
+closed by a live Captain's wake.
 
 ## Unattended writers without a window (2027-01-02)
 
@@ -197,9 +216,9 @@ implemented from assumptions.
 5. **Subagent usage.** Acceptance: if Claude Code stores subagent transcripts separately,
    include them only when they are provably owned by the writer session, or keep excluding
    them with the reason shown in usage.
-6. **Archive and rename.** Acceptance: if a supported Claude Code archive or rename command
-   exists, add it behind the existing archive-check contract. Otherwise keep the recorded
-   refusal. The desktop app has an archive tool; see [the open check](#desktop-app-sessions-2027-01-01).
+6. **Archive and rename.** Completed terminal and background writers are
+   [closed automatically](../claude-code.md#close-finished-writers). Remaining: archive app sessions
+   if [the open check](#closing-finished-writers-2027-01-02) passes, and add a rename command if one exists.
 
 ## Live pilot to close PH-23
 

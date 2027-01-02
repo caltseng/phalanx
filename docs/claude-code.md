@@ -330,9 +330,44 @@ repository is refused, as under [Folder trust](#folder-trust).
   may have its process stopped. Both keep the conversation, and the owner continues it with
   `claude attach <background_id>`. Don't use `claude --resume <session UUID> --bg`: if the session is
   still running, it starts a copy in the same worktree.
-- `claude stop <background_id>` stops a writer and keeps its worktree. Don't use `claude rm` or delete a
+- Phalanx [stops finished writers](#close-finished-writers) itself; `claude stop <background_id>` stops one by
+  hand and keeps its worktree. Don't use `claude rm` or delete a
   writer in `claude agents` before the [cleanup checks](../phalanx/prompts/cleanup.md#creator-owned-cleanup)
   pass: Claude Code documents that deletion can remove a session's worktree.
+
+## Close finished writers
+
+Every `shift wake` closes this host's sessions of writers whose execution completed, including
+those of this Captain's ended Claude Code predecessors. `phx shift claude-close --captain <ID>` does
+the same on its own, for example on cleanup-only wakes. Worktrees and transcripts are always kept.
+
+A session is closed only if all of these hold; anything else, or anything unknown, keeps it open:
+
+- Its exact execution is `completed`, its writer binding is retired and no Captain uses the session.
+- Its transcript on this host starts with a Phalanx writer kickoff.
+- Claude Code lists one client for it, that process's command line names the session, and it has
+  been idle for two minutes.
+- The [preservation check](../phalanx/prompts/cleanup.md#creator-owned-cleanup) passes: nothing
+  uncommitted or unpushed.
+
+| Writer | How it closes |
+| --- | --- |
+| Terminal, Windows | The window gets the same request as its close button, only if it is a Windows Terminal window with one tab and one pane, or a classic console window, and runs nothing but this session and its launcher |
+| Terminal, macOS and Linux | The client gets the hangup signal (`SIGHUP`) that closing a terminal sends; no other tab is touched. The window closes if the terminal is set to close when its command ends. Not run on a live host |
+| Background session | `claude stop`, never `claude rm`, which can delete the worktree |
+| Desktop app | Stays open; see [Archive](#archive) |
+| Already closed | Only the receipt is recorded |
+
+The result is `finished_writers`. `closed` lists the receipts recorded. `kept_open` gives each
+remaining session's reason:
+
+- Busy, recently active or unrecognized sessions are checked again on the next wake, without a flag.
+- Unsaved work, or a window that can't be closed safely, is also recorded as `blocked` and flagged
+  once. Save the work, or close that window by hand; the next wake then records it.
+- `next_wake` counts sessions left for later because one wake spends only about 40 seconds here.
+
+Claude Code's client list is undocumented. If a future version changes it, sessions stay open with
+a reason.
 
 ## Desktop app sessions
 
@@ -482,12 +517,22 @@ than assuming delivery. The owner chooses the app's permission mode.
 ### Archive
 
 Archiving stops the session, and the app may delete its worktree, including files Git ignores.
-Anthropic doesn't document what happens to a worktree the app didn't create. Until the pilot shows
-that the app keeps it, don't call `archive_session` for a session whose folder is a Phalanx worktree:
-record `archive-result --outcome blocked` with that reason. Turn off
-**Auto-archive sessions after PR merge or close** in the app's Code settings for the same reason.
+Anthropic doesn't document what happens to a worktree the app didn't create, and
+[the test](pilots/claude-code-audit.md#closing-finished-writers-2027-01-02) couldn't be run yet.
+Until it shows that the app keeps the worktree, don't call `archive_session` for a session whose
+folder is a Phalanx worktree. Turn off **Auto-archive sessions after PR merge or close** and
+**Archive inactive sessions** in the app's Code settings for the same reason.
 
-For a Captain or helper with no Git worktree, call `archive_session` once after the
+Once a finished app writer's work is saved, the next wake shows this limit once in `kept_open` and
+records it. It isn't flagged or shown again, and the session stays in the app's list. You can archive
+it yourself if losing its worktree, including ignored files, is acceptable. Then have the Captain run
+`phx shift archive-check --session <ID> --by <its native session ID> --native-archived "<evidence>"`,
+or that writer still counts as pending cleanup.
+
+The app also archives finished side sessions along with the session that started them. So don't
+archive an app Captain while writers it started are still listed.
+
+For another Captain or helper with no Git worktree, call `archive_session` once after the
 [creator-owned cleanup](../phalanx/prompts/cleanup.md#creator-owned-cleanup) checks pass and the
 owner has agreed to archive that session, which the tool requires. Pass its local ID, and record
 the result under the transcript UUID.
