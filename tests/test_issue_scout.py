@@ -2,6 +2,8 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 import json
 import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
 from urllib.parse import parse_qsl, urlsplit
@@ -11,7 +13,7 @@ from phalanx.api_client import APIClient, APIError
 from phalanx.github import GitHubClient, HTTPResponse, github_issue_key
 from phalanx.issue_scout_client import scout
 
-from fixtures import OWNER, RUNNER, SharedServerFixture, connect, write_transaction
+from fixtures import OWNER, RUNNER, SharedServerFixture, connect, run_cli, write_transaction
 
 
 SEEN = "2026-01-01T00:00:00.000000+00:00"
@@ -301,6 +303,27 @@ class IssueScoutTest(SharedServerFixture, unittest.TestCase):
         self.assertEqual(self.source(7)["state"], "imported")
         self.assertEqual(len(self.items()), 5)
 
+    def review_imports(self, *arguments):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "charter.toml").write_text(
+                'goal = "Review imports"\nrepositories = ["example"]\nallowed_actions = ["read"]\n'
+                'escalate = ["anything else"]\nstop_when = ["done"]\n', encoding="utf-8")
+            config = root / "shift.json"
+            config.write_text(json.dumps({
+                "base_url": self.url, "runtime": "any-runtime", "worktrees": str(root / "worktrees"),
+                "charter": str(root / "charter.toml"), "repositories": {"example": {}}}), encoding="utf-8")
+            result = run_cli(["shift", "--config", str(config), "issue-imports", *arguments],
+                             env={"PHALANX_RUNNER_TOKEN": RUNNER})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)
+
+    def test_import_review_says_when_nothing_needs_a_decision(self):
+        self.submit(self.claim(), [self.issue()])
+        for arguments in ((), ("--needs-decision",)):
+            self.assertEqual(self.review_imports(*arguments), {
+                "summary": "No earlier issue imports need a decision", "imports": []})
+
     def test_import_review_lists_mismatched_links_without_changing_them(self):
         url = "https://github.com/example/project/issues/"
         self.submit(self.claim(), [self.issue(number) for number in range(1, 9)])
@@ -326,6 +349,14 @@ class IssueScoutTest(SharedServerFixture, unittest.TestCase):
         first = result["imports"][0]
         self.assertEqual((first["item_id"], first["source_issue"]),
                          (older[2], {"repository": "example/project", "number": 90}))
+        listed = self.review_imports()
+        commands = {row["number"]: row.pop("import_command", None) for row in listed["imports"]}
+        self.assertEqual(listed["imports"], result["imports"])
+        self.assertEqual(commands, {**{number: f"phx ingest-issue example {number}" for number in range(2, 6)},
+                                    6: None, 7: None})
+        undecided = self.review_imports("--needs-decision")
+        self.assertEqual([row["number"] for row in undecided["imports"]], [2, 3, 4, 5])
+        self.assertTrue(undecided["summary"].startswith("4 earlier issue import(s) need a decision"))
         self.assertEqual(self.items(), before)
         self.assertEqual(self.request("/v1/issue-scout/imports")[0], 401)
 

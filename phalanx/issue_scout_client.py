@@ -10,6 +10,7 @@ from .issue_snapshot import comment_context
 
 SCOUT_GOAL_LIMIT = 16_000
 SCOUT_WAKE_BUDGET_SECONDS = 90
+IMPORT_DECISIONS = ("looks_skipped", "unclear")
 
 
 def read_scout_status(api, *, recovering=False):
@@ -24,6 +25,20 @@ def read_scout_status(api, *, recovering=False):
     resume_trigger = ("Next Captain wake reconciles the durable claim/cursor" if recovering
                       else "Retry the Scout status read when the API is available")
     return {**current, "observation_error": "api", "resume_trigger": f"{resume_trigger}; do not replace the Captain"}
+
+
+def issue_imports(api, *, needs_decision=False):
+    """List imports whose linked item was filed for something else. Changes nothing."""
+    imports = [
+        {**entry, "import_command": f"phx ingest-issue {entry['repository_id']} {entry['number']}"}
+        if entry["assessment"] in IMPORT_DECISIONS else entry
+        for entry in api("/v1/issue-scout/imports")["imports"]
+    ]
+    undecided = [entry for entry in imports if entry["assessment"] in IMPORT_DECISIONS]
+    summary = (f"{len(undecided)} earlier issue import(s) need a decision; run an entry's import_command "
+               "only if its issue was wrongly skipped" if undecided
+               else "No earlier issue imports need a decision")
+    return {"summary": summary, "imports": undecided if needs_decision else imports}
 
 
 def scout(api, captain_id):
