@@ -218,6 +218,31 @@ class PostgresHTTPTest(PostgresHTTPFixture, unittest.TestCase):
             "source_captain_id": destination, "destination_captain_id": self.captain["id"]}, key="postgres-shift")
         self.assertCountEqual([item["item_id"] for item in whole["items"]], [row["id"], queued["id"]])
 
+    def test_handed_over_writer_is_replaced_after_its_stop_is_recorded(self):
+        destination = self.clients[0].call("/v1/captains", {
+            "session_ref": "replacement-destination", "charter_revision": "test",
+            "pickup": {"repositories": {"repo": None}}})["id"]
+        row = self.item("Replaced after handoff")
+        route = self.route(row) + "/writer"
+        inherited = self.clients[0].call(route, {
+            "expected_version": row["execution"]["version"], "captain_id": self.captain["id"], "runtime": "test",
+            "nonce": "inherited-writer-nonce", "token_digest": digest("inherited-writer-token")})["writer"]["id"]
+        update = {"captain_id": self.captain["id"], "writer_id": inherited}
+        version = self.clients[0].call(route, {**update, "session_id": "inherited-session"}, method="PATCH")["version"]
+        self.clients[0].call("/v1/handoffs", {"destination_captain_id": destination, "item_ids": [row["id"]]},
+                             key="postgres-replacement")
+        replacement = {"expected_version": version, "captain_id": destination, "runtime": "test",
+                       "nonce": "replacement-writer-nonce", "token_digest": digest("replacement-writer-token"),
+                       "replaces": inherited, "replaced_stopped": True}
+        with self.assertRaisesRegex(ValueError, "handed over while busy"):
+            self.clients[1].call(route, replacement)
+        # The Captain that launched the writer may still report its stop.
+        self.clients[1].call(route, {**update, "state": "stopped"}, method="PATCH")
+        writer = self.clients[0].call(route, replacement)["writer"]
+        self.assertEqual((writer["replaced_id"], writer["captain_id"]), (inherited, destination))
+        observed = self.clients[1].call(f"/v1/operator/items/{row['id']}")["item"]["writer"]
+        self.assertEqual((observed["id"], observed["captain_id"]), (writer["id"], destination))
+
     def test_decoded_nul_is_rejected_without_writing(self):
         for field in ({"goal": "before\u0000after"}, {"extra": [{"key\u0000": "value"}]}):
             payload = {"repository_id": "repo", "goal": "Valid", **field}

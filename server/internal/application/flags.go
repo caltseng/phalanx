@@ -701,7 +701,7 @@ func executionFlags(tx storage.Tx, now time.Time, executionID string, snapshot *
 	if err := appendFlags(quarantineFlags(tx, now, executionID)); err != nil {
 		return nil, err
 	}
-	if err := appendFlags(hostMergeFlags(tx, executionID)); err != nil {
+	if err := appendFlags(hostMergeFlags(tx, executionID, current.Live, now)); err != nil {
 		return nil, err
 	}
 	if executionID == "" {

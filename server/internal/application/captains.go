@@ -182,6 +182,11 @@ func (a *App) RetireCaptain(ctx context.Context, id string, request contract.Cap
 		var transferredTo *string
 		if actor != nil {
 			retiredBy, transferredTo = actor.ID, &actor.ID
+			for _, writer := range writers {
+				if err := keepWriterLauncher(tx, writer, id); err != nil {
+					return err
+				}
+			}
 			if err := tx.TransferCaptainWriters(id, actor.ID); err != nil {
 				return err
 			}

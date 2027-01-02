@@ -816,8 +816,9 @@
     const on = (node, type, run) => node.addEventListener(type, run, { signal: listening.signal });
     let subject, pending, trigger, finished, generation = 0;
 
-    // An ended writer no longer says who runs an item that was handed on.
-    const coordinator = row => (row.writer && row.writer.state !== "ended" ? row.writer : row.handoff ?? row.writer)?.captainId;
+    // As in the server's whole-shift handoff: the open writer's Captain, else the one the owner handed
+    // the item to. An ended writer leaves the item with nobody.
+    const coordinator = row => (row.writer && row.writer.state !== "ended" ? row.writer : row.handoff)?.captainId;
 
     async function open(button, chosen, done) {
       const current = ++generation;

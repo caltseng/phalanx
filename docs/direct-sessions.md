@@ -202,6 +202,7 @@ that already happened, so they stay open until a Captain or the owner
 | `captain_idle_with_work` | Runnable unassigned work for 60 minutes with admission available, dispatch on and no deliberate hold; launch or refresh a justified hold. Before then, `shift wake` lists `launch_stalls`: items eligible for free capacity at both the Captain's previous and current wakes and still unlaunched, aged from readiness or the end of a withdrawn reservation. A pause, hold, dependency, full capacity or other exclusion at either wake restarts the two-wake count; the worktree root's `.phalanx-launch-observation.json` records each Captain's last observation. |
 | `pickup_blocked` | Unassigned work waiting 30 minutes on scope/authority or checkout/trust; a Captain follows the shared pickup reason/recovery; it is not a Captain-failure signal. |
 | `launch_unconfirmed` | Unconfirmed for ten minutes; recover the same reservation by full nonce as above. |
+| `host_merge_unconfigured` | An [allowed host merge](sandboxed-publication.md#merge-from-a-sandboxed-writer) has no responsible live Captain with the repository configured in a writable workspace; configure it there, or the owner hands the item to a Captain that has it. |
 | `duplicate_writer` | Two sessions carry one item's ID/nonce; stop the unregistered one. |
 | `orphan_session` | Unregistered session or blocked/refused archival, except a predecessor verifiably retained for a live writer; the creator preserves work and records the outcome. A session left open blocks no work, so it stays in the API and Captain output and never reaches the dashboard's Needs you. A reported runtime-verified alias that uniquely matches a registration in the same provider scope counts as registered. |
 | `no_progress`, `worker_overdue` | No progress/stage advance for two hours while busy, or writer overdue after three hours; inspect before nudging/replacing. |
@@ -278,7 +279,8 @@ was handed over can be ended or replaced only after `phx shift writer ... --stat
 records its stop. The Captain that launched it can still report that state, even after its shift ends,
 because a Captain on another runtime may be unable to see or stop the session. If nobody can
 confirm the stop, keep the writer. If the work returns to the Captain that launched the writer,
-that Captain replaces it as usual.
+that Captain replaces it as usual. Retiring a stale Captain keeps the record of which Captain
+launched its writers, so a later handoff still names that Captain and its machine.
 
 **Proof.** `POST /v1/handoffs` accepts only the owner token or an owner Google session, and
 refuses requests that carry a Captain's identity. The new Captain reads `handoff` from `phx shift

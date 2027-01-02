@@ -173,6 +173,9 @@
         sections: { needs_you: 0, running: 0, queued: rows.length, blocked: 0, waiting_on_checks: 0 }
       });
       if (path.startsWith("/v1/operator/execution-pages?")) return json({}, 404);
+      if (path.startsWith("/v1/operator/executions/" + rows[2].id + "/timeline?")) return json({
+        item: rows[2], usage: null, attempt: null, question: null, events: [], next_cursor: null
+      });
       if (path.startsWith("/v1/operator/executions?")) {
         if (ownerMode && !options.headers.Authorization) return json({ detail: "Bearer token required" }, 401);
         const limit = Number(new URL(path, location.origin).searchParams.get("limit"));
@@ -357,6 +360,11 @@
     assert(handOff.length === (ownerMode ? 2 : 0), "Only a signed-in owner can hand a Captain's shift on");
     if (ownerMode) {
       rows[0].writer = { state: "busy", runtime: "claude-code", captain_id: captains[0].id };
+      // A writer that ended leaves its item with nobody, or with the Captain the owner handed it to.
+      const ended = { state: "ended", runtime: "claude-code", captain_id: captains[0].id };
+      rows[1].writer = ended;
+      rows[2].writer = ended;
+      rows[2].handoff = { destination_captain_id: captains[1].id, handed_off_at: now };
       const dialog = doc.querySelector("#operator-handoff");
       const handoffForm = doc.querySelector("#operator-handoff-form");
       const handoffStatus = doc.querySelector("#operator-handoff-status");
@@ -373,7 +381,8 @@
       assert(Array.from(destination.options, option => option.value).join() === captains[1].id,
         "The dialog offers only other live Captains");
       assert(shift.checked && doc.querySelector("#handoff-items").disabled, "A Captain's handoff defaults to its whole shift");
-      assert(doc.querySelectorAll("#handoff-items input").length === 1, "Only the source Captain's items are listed");
+      const listed = () => Array.from(doc.querySelectorAll("#handoff-items input"), box => box.value).join();
+      assert(listed() === rows[0].item_id, "A whole shift lists only the items it will move");
       reason.value = "Out of quota";
       handoffForm.requestSubmit();
       await until(() => doc.querySelector("#operator-handoff-submit").textContent === "Retry handoff");
@@ -403,6 +412,25 @@
       doc.querySelector("#operator-handoff-close").click();
       // Closing returns focus to the handoff button, even after the board rebuilt its rows.
       await until(() => !dialog.open && doc.activeElement?.dataset.focus === "handoff:" + captains[0].id);
+      doc.querySelector(`[data-focus="handoff:${captains[1].id}"]`).click();
+      await until(() => !handoffForm.hidden);
+      assert(listed() === rows[2].item_id, "A shift includes an item handed to it, even after the writer ended");
+      doc.querySelector("#operator-handoff-close").click();
+      await until(() => !dialog.open);
+      // The owner returns that item to the Captain it came from.
+      doc.querySelector(`button.title[data-item="${rows[2].id}"]`).click();
+      const itemButton = () => doc.querySelector(`[data-focus="handoff:${rows[2].id}"]`);
+      await until(itemButton);
+      itemButton().click();
+      await until(() => !handoffForm.hidden);
+      assert(Array.from(destination.options, option => option.value).join() === captains[0].id,
+        "An item whose writer ended can return to the Captain that launched it");
+      handoffForm.requestSubmit();
+      await until(() => handoffs.length === 4 && handoffForm.hidden);
+      assert(JSON.stringify(JSON.parse(handoffs[3].body)) === JSON.stringify({
+        destination_captain_id: captains[0].id, item_ids: [rows[2].item_id] }), "Only the chosen item is returned");
+      doc.querySelector("#operator-handoff-close").click();
+      await until(() => !dialog.open);
     }
     const settings = doc.querySelector("#operator-settings");
     const capacity = doc.querySelector("#operator-capacity");

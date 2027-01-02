@@ -16,6 +16,8 @@ const (
 	ownerHandoffAction = "owner_handoff"
 	// shiftHandoffScope receipts mark a source registration the owner ended by handing its shift on.
 	shiftHandoffScope = "captain-transfer"
+	// writerLauncherScope receipts keep who launched a writer that moved when its Captain was retired.
+	writerLauncherScope = "writer-launcher"
 )
 
 // itemHandoff is the owner's latest decision about which Captain runs one execution. WriterID is its
@@ -235,19 +237,54 @@ func handoffTargets(tx storage.Tx, request contract.Handoff) ([]handoffTarget, e
 			return nil, err
 		}
 		if target.writer != nil {
-			// The launching Captain can see the session and has the worktree, so later handoffs keep naming it.
-			target.source = &target.writer.CaptainID
-			previous, err := currentHandoff(tx, execution.ID)
-			if err != nil {
+			if target.source, err = writerLauncher(tx, execution.ID, target.writer.ID, target.writer.CaptainID); err != nil {
 				return nil, err
-			}
-			if previous != nil && sameText(previous.WriterID, &target.writer.ID) {
-				target.source = previous.SourceCaptainID
 			}
 		}
 		targets = append(targets, target)
 	}
 	return targets, nil
+}
+
+type launcherRecord struct {
+	CaptainID string `json:"captain_id"`
+}
+
+// writerLauncher names the Captain that launched a writer, which has its worktree and can see its
+// session, even after a handoff or a retirement moved the writer to captainID.
+func writerLauncher(tx storage.Tx, executionID, writerID, captainID string) (*string, error) {
+	handoff, err := currentHandoff(tx, executionID)
+	if err != nil {
+		return nil, err
+	}
+	if handoff != nil && sameText(handoff.WriterID, &writerID) {
+		return handoff.SourceCaptainID, nil
+	}
+	receipt, err := tx.Receipt(writerLauncherScope, writerID)
+	if err == storage.ErrNotFound {
+		return &captainID, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var launcher launcherRecord
+	return &launcher.CaptainID, json.Unmarshal([]byte(receipt.Response), &launcher)
+}
+
+// keepWriterLauncher records the launcher before a retirement moves the writer. The first record wins.
+func keepWriterLauncher(tx storage.Tx, writer storage.OpenCaptainWriter, captainID string) error {
+	launcher, err := writerLauncher(tx, writer.ExecutionID, writer.ID, captainID)
+	if err != nil || launcher == nil {
+		return err
+	}
+	if _, err := tx.Receipt(writerLauncherScope, writer.ID); err != storage.ErrNotFound {
+		return err
+	}
+	body, err := contract.Canonical(launcherRecord{*launcher})
+	if err != nil {
+		return err
+	}
+	return tx.SaveReceipt(writerLauncherScope, writer.ID, contract.Digest(writer.ID), body)
 }
 
 // shiftItems lists the items a Captain coordinates: its open writers and work already handed to it.
@@ -348,7 +385,7 @@ func handoffLimits(tx storage.Tx, repositoryID, destinationID string, target han
 	settings storage.DispatchSettings) ([]string, error) {
 	limits := []string{}
 	if blocker, mapped := pickup.Repositories[repositoryID]; !mapped {
-		limits = append(limits, "It cannot start a writer: repository "+repositoryID+" has no checkout on its runner")
+		limits = append(limits, "It cannot start a writer: repository "+repositoryID+" is not configured on its machine")
 	} else if blocker != nil {
 		limits = append(limits, "It cannot start a writer: "+*blocker)
 	}

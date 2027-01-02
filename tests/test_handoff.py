@@ -256,6 +256,35 @@ class HandoffTest(ShiftFixture, unittest.TestCase):
         self.update(launch["writer"]["id"], self.source, state="stopped")
         self.assertEqual(self.replace(launch, last)["writer"]["captain_id"], last)
 
+    def test_retiring_a_stale_captain_keeps_who_launched_its_writers(self):
+        def native(digit, machine):
+            reference = f"ghapp://sessions/{digit * 8}-2222-3333-4444-555555555555"
+            with mock.patch("phalanx.shift.socket.gethostname", return_value=machine):
+                captain = self.captain(reference)
+                shift.heartbeat(self.api, self.charter, captain, config=self.config)
+            return captain, reference
+
+        def retire(stale, reference, acting):
+            self.expire(stale)
+            status, receipt = self.request(f"/v1/captains/{stale}/retire", RUNNER, {
+                "captain_id": acting, "session_ref": reference, "runtime": "copilot-app",
+                "session_id": reference.rsplit("/", 1)[1], "observed_at": datetime.now(UTC).isoformat(),
+                "expected_heartbeat_at": self.api(f"/v1/captains/{stale}")["heartbeat_at"],
+                "outcome": "not_found", "evidence": "Native lookup reports not found"})
+            self.assertEqual((status, receipt.get("transferred_to")), (200, acting), receipt)
+
+        self.source, reference = native("a", "launch-machine")
+        launcher, launch = self.source, self.launched()
+        second, second_reference = native("b", "second-machine")
+        third, _ = native("c", "third-machine")
+        retire(launcher, reference, second)
+        retire(second, second_reference, third)
+        self.assertEqual(self.observed(launch["item_id"])["writer"]["captain_id"], third)
+        row = self.handed(launch["item_id"])["items"][0]
+        self.assertEqual(row["source_captain_id"], launcher)
+        self.assertIn("unpushed changes on launch-machine", " ".join(row["limits"]))
+        self.assertEqual(self.observed(launch["item_id"])["handoff"]["source_captain_id"], launcher)
+
     def test_returned_writer_is_managed_normally_by_its_launcher(self):
         launch = self.launched()
         self.handed(launch["item_id"])
@@ -321,10 +350,11 @@ class HandoffTest(ShiftFixture, unittest.TestCase):
         self.assertIsNone(row["writer"])
         self.assertIn("cannot reach the worktree and unpushed changes on second-machine", " ".join(row["limits"]))
 
-        # Repository trust is not granted: a Captain without a checkout is told so and stays refused.
+        # Repository trust is not granted: a Captain without the repository is told so and stays refused.
         queued = self.item()["id"]
         limits = " ".join(self.handed(queued, to=unmapped)["items"][0]["limits"])
-        self.assertIn("It cannot start a writer: ", limits)
+        self.assertIn("It cannot start a writer: repository repo is not configured on its machine", limits)
+        self.assertNotIn("checkout", limits)
         self.assertFalse(self.observed(queued)["pickup"]["eligible"])
 
     def test_only_the_owner_hands_work_off(self):

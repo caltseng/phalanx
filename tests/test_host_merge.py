@@ -108,8 +108,8 @@ class HostMergeTest(ShiftFixture, unittest.TestCase):
     def merge(self):
         return host_merge.merge(self.api, self.config, self.captain, self.item_id, gh=self.gh)
 
-    def actions(self):
-        return shift.wake(self.api, self.charter, self.captain, config=self.config)["required_merge_actions"]
+    def actions(self, captain=None):
+        return shift.wake(self.api, self.charter, captain or self.captain, config=self.config)["required_merge_actions"]
 
     def merges_recorded(self):
         return [event["details"] for event in self.owner(self.route + "/timeline") if event["event"] == "host_merge"]
@@ -323,12 +323,33 @@ class HostMergeTest(ShiftFixture, unittest.TestCase):
         self.requested()
         source = self.captain
         self.captain = shift.start(self.api, self.charter, "chat-2", config=self.config)["captain"]["id"]
+        self.assertEqual(len(self.actions(source)), 1)
         self.hand_off(self.captain)
+        self.assertEqual((self.actions(source), len(self.actions())), ([], 1))
         result = host_merge.merge(self.api, self.config, source, self.item_id, gh=self.gh)
         self.assertEqual((result["outcome"], self.gh.merges), ("retry", []))
         self.assertIn("The owner handed this item to Captain " + self.captain, result["reason"])
         self.assertEqual(self.merge()["outcome"], "merged")
         self.assertEqual(len(self.gh.merges), 1)
+
+    def test_a_merge_no_responsible_machine_can_run_is_flagged(self):
+        def flags():
+            return [flag for flag in self.owner("/v1/flags")["flags"] if flag["kind"] == "host_merge_unconfigured"]
+
+        self.requested()
+        self.assertEqual(flags(), [])
+        unconfigured = {**self.config, "repositories": {}}
+        destination = shift.start(self.api, self.charter, "chat-2", config=unconfigured)["captain"]["id"]
+        self.assertEqual(flags(), [])  # The first Captain can still run it.
+        self.hand_off(destination)
+        flag, = flags()
+        self.assertEqual((flag["item_id"], flag["notify_owner"]), (self.item_id, False))
+        self.assertIn(f"repository repo is not configured in a writable workspace on the machine of Captain {destination}",
+                      flag["reason"])
+        self.assertEqual(self.api(ROUTE)["requests"][0]["captain_ids"], [])
+        # Configuring the repository there clears it, and that Captain's wake lists the merge.
+        self.assertEqual(len(self.actions(destination)), 1)
+        self.assertEqual(flags(), [])
 
     def test_a_landed_merge_is_recorded_by_the_captain_that_sent_it_after_a_handoff(self):
         self.requested()

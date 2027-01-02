@@ -17,6 +17,7 @@
     flaky_test_suspected: ["Test looks flaky", "captain"],
     head_drift: ["PR changed after its last recorded version", "writer"],
     host_merge_authorization: ["Your permission is needed to merge this PR", "you"],
+    host_merge_unconfigured: ["Allowed merge has no machine that can run it", "captain"],
     idle_capacity_with_queued_work: ["Still queued although writer slots are free", "captain"],
     independent_review_gate_violation: ["Merged without a recorded independent review", "captain"],
     independent_review_order_uncertain: ["Unclear whether the review came before the merge", "captain"],

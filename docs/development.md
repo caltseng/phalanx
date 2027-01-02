@@ -60,6 +60,7 @@ The routes fixture waits for each new iframe document before installing its mock
 requires the real shell to mount navigation after its access check.
 The board fixture runs the full scenario at 1920px and layout checks at each
 `operator-board.css` width breakpoint and one pixel above it.
+The owner create fixture runs at 800px and 1920px.
 Their layout checks assume Windows (Segoe UI) font metrics. Never run fixture writes on
 a production muster; HTTP tests do not recertify browser layout.
 

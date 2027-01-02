@@ -95,7 +95,9 @@ merge pinned to that head. The writer receives the outcome, never a credential.
 The result is `merged`, `refused` (recorded for the writer), `needs_owner` or `retry`. After an outage
 or a lost reply, rerun the same command: it reads GitHub first and never merges twice. The timeline's
 `host_merge` event records the exact head, merge commit, Captain, and who authorized it and how.
-Once the owner hands an item to another live Captain, only that Captain can start or refuse its merge.
+Once the owner hands an item to another live Captain, only that Captain can start or refuse its merge, and only
+its wake lists it. If no responsible live Captain has the repository configured in a writable workspace, the
+`host_merge_unconfigured` flag says so: configure it on that machine, or hand the item to a Captain that has it.
 
 The owner API is `GET` and `POST /v1/merge-authorizations` (exactly one of `item_id`, `repository_id` or
 `runtime`) and `POST /v1/merge-authorizations/withdraw` (`id`). Runners can only read it.
