@@ -838,6 +838,7 @@ class AppKeeperTest(unittest.TestCase):
             result = self.keep()
             self.assertEqual(self.keep(), result)
         self.assertEqual((result["status"], result["session_id"]), ("owner_action", session_id))
+        self.assertEqual(result["reopen_candidate"]["heartbeat_at"], captain["heartbeat_at"])
         writes = [call.args[1] for call in api.call_args_list if call.kwargs.get("method") == "PUT"]
         notice, = writes
         self.assertTrue(notice["notify_owner"])
@@ -845,9 +846,13 @@ class AppKeeperTest(unittest.TestCase):
         self.assertIn(captain["id"], notice["recovery"])
         self.assertIn("CronList", notice["recovery"])
         self.assertIn("writer bindings", notice["recovery"])
+        self.assertIn(result["reopen_candidate"]["message"], notice["recovery"])
         self.popen.assert_not_called()
         # A heartbeat after reopening clears that notice without changing the registration.
-        self.keep()
+        self.client_status = ("running", {"pid": 4243, "start": "2"})
+        recovered = self.keep()
+        self.assertEqual((recovered["status"], recovered["session_id"], recovered["captain_id"]),
+                         ("registered", session_id, captain["id"]))
         self.assertFalse(any(flag["kind"] == notice["kind"] for flag in self.api("/v1/flags")["flags"]))
 
     def app_status(self, *, stale=False, stop=False):
@@ -884,7 +889,7 @@ class AppKeeperTest(unittest.TestCase):
         self.config["claude_code_launch"] = "app"
         self.crash()
         with self.later(), mock.patch.object(self, "api", self.app_status(stale=True, stop=True)):
-            self.assertNotIn("message", self.keep(charter_revision=self.charter["revision"]))
+            self.assertNotIn("reopen_candidate", self.keep(charter_revision=self.charter["revision"]))
         with mock.patch.object(self, "api", side_effect=APIError("unavailable")), self.assertRaises(APIError):
             self.keep()
         path = claude_captain._record_path(self.path)

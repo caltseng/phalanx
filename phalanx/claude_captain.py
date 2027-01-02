@@ -330,7 +330,8 @@ def _keep_app(api, record_path, record, registered, rows, charter_revision):
                          "reason": "The Claude Desktop Captain client stopped and missed its wake.",
                          "recovery": f"Open the existing Code session in Claude Desktop (session UUID {session_id}, "
                                      f"shown in /status). Send: {message}"}, method="PUT")
-    return {**found, "status": "owner_action", "message": message}
+    return {**found, "status": "owner_action",
+            "reopen_candidate": {"heartbeat_at": row["heartbeat_at"], "message": message}}
 
 
 def open_captain(api, config, config_path, command, *, cwd=None, resume=False, restart=False, keeper=False,

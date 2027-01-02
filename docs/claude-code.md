@@ -330,12 +330,16 @@ never registers as a Captain itself.
 Give the local task these instructions, substituting the Captain's configured keeper command:
 
 > Run `phx shift --config captain-claude.json claude-captain --keeper`. Only act on a
-> `wake_candidate`. Use native session discovery to identify the exact transcript UUID in
-> the result. Send its `message` through the app's supported cross-session messaging only
-> if you can verify this same session is reachable, idle and clear of approval prompts.
-> Send at most once per Captain ID and heartbeat timestamp, checking the task's run history
-> before sending. If you cannot verify a match, idle state or prior delivery, leave the
-> session alone. Respect a hold or refusal. Never call `start_session` or open a terminal.
+> `wake_candidate` or `reopen_candidate`. Use native session discovery to identify the exact
+> existing session by the transcript UUID in the result. For a `reopen_candidate`, if the
+> installed Desktop offers its native open-existing-session tool, ask it to open that exact
+> session in split view. Leave an approval card for the owner and stop on a refusal. Once
+> opened, check the session again. If Desktop resumed interrupted work, let it finish.
+> For either candidate, send its `message` through native cross-session messaging only when
+> the exact session is reachable, idle, and clear of approval prompts. Check the task's run
+> history and attempt each action at most once per Captain ID and heartbeat timestamp.
+> If you cannot verify the match, native status, or action history, leave the session alone.
+> Never call `start_session`, open a terminal, or change approvals or permission mode.
 
 Anthropic documents that Desktop can message a reachable Code session and that an idle Claude
 Code session starts a turn on delivery. Permissions still apply. Desktop local tasks survive
@@ -345,10 +349,14 @@ session, so the recovery task should only use the existing Captain as the messag
 [Cross-session delivery](https://code.claude.com/docs/en/cross-session-messaging#message-delivery) ·
 [Desktop local schedules](https://code.claude.com/docs/en/desktop-scheduled-tasks#missed-runs)
 
-The documented `claude --desktop --resume` flow moves a **CLI-originated** session into Desktop.
-The app audit verified that native discovery can return a session link. Neither source
-establishes unattended reopening and prompt delivery for a **Desktop-originated** session after
-its client exits. Recovery coverage here uses synthetic sessions. [Desktop CLI handoff](https://code.claude.com/docs/en/desktop#continue-a-cli-session-in-desktop) ·
+Desktop v8.23656.0 and later documents opening another local session in split view from a local
+session, with an approval card in some permission modes. Opening can resume work interrupted
+when Desktop quit. An app-local task can check for a missed wake once Desktop has restarted.
+The OS keeper has no documented interface to invoke the native session tool while Desktop
+is closed. The separate `claude --desktop --resume` flow is documented for CLI-originated
+sessions. The app audit verified that native discovery can return a session link. Recovery
+coverage here uses synthetic sessions. [Desktop session reopening](https://code.claude.com/docs/en/desktop#ask-claude-to-open-another-session) ·
+[Desktop CLI handoff](https://code.claude.com/docs/en/desktop#move-a-cli-session-into-desktop) ·
 [App audit](pilots/claude-code-audit.md#desktop-app-sessions-2027-01-01)
 
 If the OS keeper has seen the exact client process and confirms it stopped, it adds one
