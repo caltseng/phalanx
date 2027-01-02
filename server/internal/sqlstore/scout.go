@@ -52,7 +52,7 @@ func (tx *Tx) ScoutPass(id string) (*storage.ScoutPass, error) {
 		"SELECT "+scoutPassColumns+" FROM issue_scout_passes WHERE id=?", id))
 }
 
-func (tx *Tx) ConfigureScout(enabled bool, cadence int64, author string, authorID int64, repositories, changedBy, now string, preservePass bool) error {
+func (tx *Tx) ConfigureScout(enabled bool, cadence int64, author string, authorID int64, repositories, changedBy, now string, preservePass, resetCursors bool) error {
 	if preservePass {
 		_, err := tx.conn.ExecContext(tx.ctx, `UPDATE issue_scout_settings SET cadence_minutes=?,
 			revision=revision+1,changed_by=?,updated_at=? WHERE id=1`, cadence, changedBy, now)
@@ -62,6 +62,14 @@ func (tx *Tx) ConfigureScout(enabled bool, cadence int64, author string, authorI
 		author_id=?,repositories_json=?,revision=revision+1,due_at=?,changed_by=?,updated_at=? WHERE id=1`,
 		enabled, cadence, author, authorID, repositories, now, changedBy, now)
 	if err != nil {
+		return err
+	}
+	// Rows can move between pages before the next pass, so a kept cursor restarts at its first page.
+	cursors := "UPDATE issue_scout_cursors SET page=1"
+	if resetCursors {
+		cursors = "DELETE FROM issue_scout_cursors"
+	}
+	if _, err := tx.conn.ExecContext(tx.ctx, cursors); err != nil {
 		return err
 	}
 	_, err = tx.conn.ExecContext(tx.ctx, `UPDATE issue_scout_passes SET state=`+tx.text("superseded")+`,completed_at=?,
@@ -100,10 +108,53 @@ func (tx *Tx) ExpiredScoutPage(id string) error {
 	return err
 }
 
-func (tx *Tx) ClaimScoutPage(id, claimID, captainID, lease string) error {
-	_, err := tx.conn.ExecContext(tx.ctx, `UPDATE issue_scout_passes SET claim_id=?,captain_id=?,lease_until=?,
-		state=`+tx.text("running")+`,retry_at=NULL WHERE id=?`, claimID, captainID, lease, id)
+func (tx *Tx) ClaimScoutPage(id string, page int64, claimID, captainID, lease string) error {
+	_, err := tx.conn.ExecContext(tx.ctx, `UPDATE issue_scout_passes SET page=?,claim_id=?,captain_id=?,lease_until=?,
+		state=`+tx.text("running")+`,retry_at=NULL WHERE id=?`, page, claimID, captainID, lease, id)
 	return err
+}
+
+func (tx *Tx) ScoutCursor(repositoryID string) (*storage.ScoutCursor, error) {
+	var result storage.ScoutCursor
+	err := tx.conn.QueryRowContext(tx.ctx, "SELECT since,page FROM issue_scout_cursors WHERE repository_id=?", repositoryID).
+		Scan(&result.Since, &result.Page)
+	if err == storage.ErrNotFound {
+		return nil, nil
+	}
+	return &result, err
+}
+
+func (tx *Tx) SetScoutCursor(repositoryID, since string, page int64) error {
+	_, err := tx.conn.ExecContext(tx.ctx, `INSERT INTO issue_scout_cursors (repository_id,since,page) VALUES (?,?,?)
+		ON CONFLICT(repository_id) DO UPDATE SET since=excluded.since,page=excluded.page`, repositoryID, since, page)
+	return err
+}
+
+func (tx *Tx) ScoutApproved(repositoryID string, limit int) ([]int64, error) {
+	return tx.scoutNumbers(`SELECT number FROM issue_sources WHERE state=`+tx.text("approved")+`
+		AND repository_id=? ORDER BY number LIMIT ?`, repositoryID, limit)
+}
+
+func (tx *Tx) ScoutUnlinked(repositoryID string) ([]int64, error) {
+	return tx.scoutNumbers(`SELECT number FROM issue_sources WHERE repository_id=? AND item_id IS NULL
+		AND issue_state=`+tx.text("open")+` AND (decision IS NULL OR decision<>`+tx.text("declined")+`) ORDER BY number`, repositoryID)
+}
+
+func (tx *Tx) scoutNumbers(query string, args ...any) ([]int64, error) {
+	rows, err := tx.conn.QueryContext(tx.ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := []int64{}
+	for rows.Next() {
+		var number int64
+		if err := rows.Scan(&number); err != nil {
+			return nil, err
+		}
+		result = append(result, number)
+	}
+	return result, rows.Err()
 }
 
 func scanScoutSource(row scanner) (*storage.ScoutSource, error) {
@@ -133,6 +184,26 @@ func (tx *Tx) ScoutIntakeItem(key, repositoryID string) (*string, error) {
 		return nil, nil
 	}
 	return &id, err
+}
+
+func (tx *Tx) ScoutIntakeItems(keys, repositoryID string) (map[string]string, error) {
+	rows, err := tx.conn.QueryContext(tx.ctx, `SELECT receipt.idempotency_key,item.id
+		FROM request_receipts AS receipt JOIN work_items AS item ON item.id=`+tx.json("receipt.response_json", "id")+`
+		WHERE receipt.scope=`+tx.text("intake")+` AND receipt.idempotency_key IN (`+tx.jsonStrings()+`) AND item.repository_id=?`,
+		keys, repositoryID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := map[string]string{}
+	for rows.Next() {
+		var key, id string
+		if err := rows.Scan(&key, &id); err != nil {
+			return nil, err
+		}
+		result[key] = id
+	}
+	return result, rows.Err()
 }
 
 func (tx *Tx) HistoricalIssueItems(repositoryID, url string) ([]storage.HistoricalIssueItem, error) {

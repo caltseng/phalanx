@@ -1,6 +1,6 @@
 # Phalanx work item $item_id
 
-Execute your assigned item here. For [Keep work moving](captain.md#keep-work-moving) or [check failures](flaky-tests.md),
+Execute this item here. For [Keep work moving](captain.md#keep-work-moving) or [check failures](flaky-tests.md),
 run `$shift_prompt captain` or `$shift_prompt flaky-tests`.
 
 - Worktree: `$worktree`
@@ -15,7 +15,7 @@ run `$shift_prompt captain` or `$shift_prompt flaky-tests`.
 
 $writer_authority
 
-The Captain relays changes to this recorded projection. `unspecified`/`null` adds no
+The Captain relays changes to this projection. `unspecified`/`null` adds no
 review wait and waives nothing. Revision isn't approval. Captain deployment, service,
 trust, credential and privacy permissions don't transfer.
 
@@ -74,7 +74,7 @@ retain ownership and retry every ~30 seconds. Never preempt, evade limits by rep
 or infer Building from spare Total. After delivery fixes/checks, commit and pin HEAD with
 `$work capacity delivering` before pushing a delivery head or observing the PR. Review superseding heads
 or request stop.
-Hosted CI diagnostics: `$shift_prompt hosted-ci-diagnostics`. Keep Building and Total; never pin/register its head.
+CI diagnostics: `$shift_prompt hosted-ci-diagnostics`. Keep Building and Total; never pin/register its head.
 
 On stop/cancel, `state.stopping`, ended binding or HTTP 401, start no new work.
 Reconcile effects; with `state.stopping` and active credentials run
@@ -123,7 +123,8 @@ Immediately require successful `$work pre-merge --pr <URL> --head <SHA>`; add `-
 enable auto-merge only where permitted. Disable auto-merge during holds or rework.
 Governed PRs require no auto-merge or queue entry, verified non-bypass credentials, and a
 SHA-bound direct merge: `gh api --method PUT 'repos/<owner>/<repo>/pulls/<number>/merge' -f 'sha=<SHA>' -f 'merge_method=<method>'`.
-Hold and escalate if unverified or queue-required. Never use `gh pr merge` on governed PRs.
+Hold and escalate if unverified or queue-required. Without GitHub access, use
+[`$work request-merge`](../../docs/sandboxed-publication.md#merge-from-a-sandboxed-writer). Never use `gh pr merge` on governed PRs.
 Guard the head; never bypass protections as admin. Follow [base-advance rules](../../docs/writer-operations.md#target-branch-advances).
 Reconcile uncertain merges; record verified target merges.
 
@@ -181,8 +182,8 @@ Retry failed edits next pass.
   For drafts, verify candidate and base without ready-only CI; pushes queue self-review, then
   resubmit PR URL. On a queued reply, follow `last_reply` (reopen primary PR, restore branch if
   needed), then submit `{"outcome": "succeeded"}` to resume observation.
-- Technical failure: `{"outcome": "failed", "failure_reason": "<reason>"}`. Outages alone are
-  not failed stages. For an unknown stage, ask.
+- Technical failure: `{"outcome": "failed", "failure_reason": "<reason>"}`. Outages
+  aren't failed stages. For an unknown stage, ask.
 
 ## Usage at publication or delivery
 

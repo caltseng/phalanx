@@ -32,10 +32,11 @@ def scout(api, captain_id):
     result = read_scout_status(api)
     if "observation_error" in result or not result["settings"]["enabled"] or result["state"] == "configured":
         return result
+    identity = {}
     try:
         result = api("/v1/issue-scout/claim", body={"captain_id": captain_id})
         while result["claim"] is not None:
-            result = _scout_page(api, result["claim"], result["settings"], deadline)
+            result = _scout_page(api, result["claim"], result["settings"], deadline, identity)
             if result["state"] != "running":
                 return result
             # Older servers ignore claim_next and return only the page receipt.
@@ -48,7 +49,8 @@ def scout(api, captain_id):
         return read_scout_status(api, recovering=True)
 
 
-def _scout_page(api, claim, configuration, deadline):
+def _scout_page(api, claim, configuration, deadline, identity):
+    """Record one page; identity keeps the GitHub user verified earlier in this wake."""
     route = f"/v1/issue-scout/passes/{claim['id']}"
     token = os.environ.get("PHALANX_GITHUB_TOKEN")
     failure = None
@@ -60,20 +62,34 @@ def _scout_page(api, claim, configuration, deadline):
         owner, name = repository.split("/")
         client = GitHubClient(owner, name, token=token)
         try:
-            identity = client.authenticated_user()
+            if not identity:
+                identity.update(client.authenticated_user())
             if (identity["id"] != configuration["author_id"]
                     or identity["login"].casefold() != configuration["author_login"].casefold()):
                 failure = "identity"
             else:
-                issues, has_more = client.scout_issues_page(claim["page"])
+                issues, has_more, last_updated_at = client.scout_issues_page(claim["page"], claim.get("since"))
+                unavailable = []
+                # Approval changes nothing on GitHub, so the listing may omit an approved issue.
+                for number in sorted(set(claim.get("approved", ())) - {issue["number"] for issue in issues}):
+                    issue = client.scout_issue(number)
+                    if issue is None:
+                        unavailable.append(number)
+                    else:
+                        issues.append(issue)
+                numbers = [issue["number"] for issue in issues if issue["state"] == "open"]
+                candidates = api(route + "/candidates", body={
+                    "claim_id": claim["claim_id"], "repository_id": claim["repository_id"],
+                    "numbers": numbers})["numbers"] if numbers else ()
                 for issue in issues:
-                    if issue["state"] == "open":
-                        body = issue["body"] + comment_context(client.issue_comments(issue["number"]),
-                                                               repository, configuration, owner_only=True)
-                        if len(body.rstrip()) > SCOUT_GOAL_LIMIT:
-                            # Keep it over the per-issue intake limit without rejecting the entire page.
-                            body = body[:SCOUT_GOAL_LIMIT] + "\n\n[Over the issue intake limit; scope before importing.]"
-                        issue["body"] = body
+                    body = issue["body"]
+                    if issue["number"] in candidates:
+                        body += comment_context(client.issue_comments(issue["number"]),
+                                                repository, configuration, owner_only=True)
+                    if len(body.rstrip()) > SCOUT_GOAL_LIMIT:
+                        # Keep it over the per-issue intake limit without rejecting the entire page.
+                        body = body[:SCOUT_GOAL_LIMIT] + "\n\n[Over the issue intake limit; scope before importing.]"
+                    issue["body"] = body
         except GitHubError as error:
             failure = "github"
             http_status = error.status
@@ -90,4 +106,4 @@ def _scout_page(api, claim, configuration, deadline):
     return api(route + page, body={
         "claim_id": claim["claim_id"], "repository_id": claim["repository_id"], "page": claim["page"],
         "verified_login": identity["login"], "verified_id": identity["id"],
-        "issues": issues, "has_more": has_more})
+        "issues": issues, "has_more": has_more, "last_updated_at": last_updated_at, "unavailable": unavailable})

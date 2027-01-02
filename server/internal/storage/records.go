@@ -417,6 +417,12 @@ type ScoutPass struct {
 	CountsJSON      string  `json:"counts_json"`
 }
 
+// ScoutCursor is a repository's next GitHub listing request.
+type ScoutCursor struct {
+	Since string
+	Page  int64
+}
+
 type ScoutSource struct {
 	RepositoryID  string  `json:"repository_id"`
 	Number        int64   `json:"number"`

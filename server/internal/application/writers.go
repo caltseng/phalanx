@@ -305,7 +305,7 @@ func (a *App) confirmStopped(tx storage.Tx, row storage.Execution, state State, 
 	if state.Stopping == nil || (*state.Stopping != Cancelled && *state.Stopping != Failed) {
 		return &Conflict{"No stop request is awaiting worker confirmation"}
 	}
-	original, err := tx.HistoryDetails(row.ID, row.Version)
+	original, err := tx.StopIntentDetails(row.ID)
 	if err != nil {
 		return err
 	}

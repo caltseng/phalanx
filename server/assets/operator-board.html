@@ -103,6 +103,23 @@
         <button id="operator-scout-refresh" type="button">Refresh scout settings</button>
       </form>
       <p id="operator-scout-status" role="status"></p>
+      <section id="operator-merges" aria-labelledby="operator-merges-heading" hidden>
+        <h3 id="operator-merges-heading">Host-side merges</h3>
+        <p id="operator-merges-help">Some writers run in a sandbox that cannot sign in to GitHub. Where you
+          allow it, the host merges their PRs for them. Every check, review and branch rule still applies.</p>
+        <ul id="operator-merge-list"></ul>
+        <form id="operator-merge-form" aria-describedby="operator-merges-help">
+          <label for="operator-merge-scope">Always allow for</label>
+          <select id="operator-merge-scope">
+            <option value="repository_id">Repository ID</option>
+            <option value="runtime">Writer runtime</option>
+          </select>
+          <label for="operator-merge-subject">Name</label>
+          <input id="operator-merge-subject" type="text" maxlength="200" required autocomplete="off">
+          <button type="submit">Allow host merges</button>
+        </form>
+        <p id="operator-merge-status" role="status"></p>
+      </section>
     </details>
     <noscript>Enable JavaScript to use Scribe.</noscript>
   </div>

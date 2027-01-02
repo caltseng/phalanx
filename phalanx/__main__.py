@@ -164,6 +164,16 @@ def build_parser():
     threshold = dispatch_actions.add_parser(
         "quota-threshold", help="pause a Captain scope when reported remaining quota falls to PERCENT; 0 turns it off")
     threshold.add_argument("percent", metavar="PERCENT", help="remaining-quota percentage, or 0 to disable")
+    merge = commands.add_parser("merge", help="let this runner's host merge for writers that cannot sign in to GitHub")
+    merge_actions = merge.add_subparsers(dest="merge_action", required=True)
+    merge_actions.add_parser("list", help="show what you allowed or withdrew, and waiting merge requests")
+    allow = merge_actions.add_parser("allow", help="allow one PR, or every sandboxed PR of a repository or runtime")
+    scope = allow.add_mutually_exclusive_group(required=True)
+    scope.add_argument("--item", help="this work item's primary PR")
+    scope.add_argument("--repository", help="standing choice for a registered repository ID")
+    scope.add_argument("--runtime", help="standing choice for a writer runtime, such as codex")
+    withdraw = merge_actions.add_parser("withdraw", help="withdraw a permission")
+    withdraw.add_argument("authorization_id", help="its ID from `merge list`")
     for command, module, help_text in DEFERRED_COMMANDS:
         commands.add_parser(command, help=help_text, deferred=(command, module))
     return parser
@@ -184,7 +194,7 @@ def _run_onboard(args):
 
 
 OWNER_COMMANDS = ("register", "intake", "ingest-issue", "inbox", "reply", "cancel", "rerun", "record-delivery", "inspect",
-                  "edit", "dispatch", "handoff")
+                  "edit", "dispatch", "merge", "handoff")
 
 
 def _dispatch(api, args):
@@ -206,6 +216,16 @@ def _dispatch(api, args):
     if args.reason is not None:
         scope["reason"] = args.reason
     return api(route, body={"pause_scope": scope}, method="PUT")
+
+
+def _merge(api, args):
+    route = "/v1/merge-authorizations"
+    if args.merge_action == "list":
+        return api(route)
+    if args.merge_action == "withdraw":
+        return api(route + "/withdraw", body={"id": args.authorization_id})
+    return api(route, body={field: value for field, value in (
+        ("item_id", args.item), ("repository_id", args.repository), ("runtime", args.runtime)) if value is not None})
 
 
 def _handoff(api, args):
@@ -263,6 +283,8 @@ def _run_owner(args):
         return api("/v1/owner/inbox?" + urlencode(query))
     if args.command == "dispatch":
         return _dispatch(api, args)
+    if args.command == "merge":
+        return _merge(api, args)
     if args.command == "handoff":
         return _handoff(api, args)
     item = quote_segment(args.item_id)

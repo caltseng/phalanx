@@ -260,12 +260,11 @@ schedule. Set `claude_code_terminal` first. These schedules haven't been run in 
 - **Linux:** use a systemd user timer whose service sets `KillMode=process`, with the desktop
   session's display variables. Plain `cron` has no display.
 
-**To stop a Captain on purpose,** disable the schedule first, or let the Captain end its shift with a
+**To stop a Captain on purpose,** disable the OS keeper and any Desktop recovery task first, or let the Captain end its shift with a
 note that starts `Stop condition met:`. Otherwise the keeper reopens it.
 
-With `claude_code_launch` set to `app`, only the owner can open a session, so the keeper writes the
-kickoff file and returns `not_started`. With `app-or-terminal` it opens the session in the terminal;
-don't also open it in the app.
+With `claude_code_launch` set to `app`, use the [app recovery setup](#recover-an-app-captain).
+With `app-or-terminal` the keeper opens the session in the terminal; don't also open it in the app.
 
 ### What stops when something closes
 
@@ -273,7 +272,7 @@ don't also open it in the app.
 | --- | --- | --- |
 | Captain's terminal window or tab | That Captain and its wakes. Writers in other terminals continue | Keeper, within about 20 minutes |
 | A terminal program holding several tabs | Every Captain and writer session in it | Keeper for the Captain; the Captain then [recovers its writers](direct-sessions.md#failure-and-recovery) |
-| Claude desktop app | Captains and writers that run in the app, and their wakes | Owner reopens the app and session. The keeper does so only with `app-or-terminal`, in a terminal |
+| Claude desktop app | Captains and writers that run in the app, and their wakes | App recovery setup, or terminal recovery with `app-or-terminal` |
 | Sign-out, restart or shutdown | Every session and the keeper | Keeper, once the owner signs in again |
 | Sleep | Everything pauses | Resumes on wake; the keeper sees the same process |
 
@@ -408,6 +407,64 @@ browser pane without being asked:
 
 If the browser tools are missing, fail or are refused, give the owner the link and continue the wake;
 don't retry. A terminal Captain always gives the link.
+
+### Recover an app Captain
+
+Use `claude_code_launch: "app"` in the Captain's shift config. Keep its five-minute session
+wake, run the OS keeper every ten minutes as the signed-in user, and set up an hourly **local
+Desktop scheduled task** on the Captain directory. Use the same shift command and Claude Code
+configuration directory for both. The scheduled task is a check on the existing Captain; it
+never registers as a Captain itself.
+
+In the Captain's shift config, set `claude_code_app_captain` to an object with `session_id`
+from that Captain's `CLAUDE_CODE_SESSION_ID` and `app_session` from the **same session's**
+`CLAUDE_CODE_HOST_SESSION_ID`. Optionally set `app_link` to the link native session discovery
+reports for that local ID. Copy the two IDs from inside the existing Captain. Update this
+binding from the successor after a handoff.
+
+Give the local task these instructions, substituting the Captain's configured keeper command:
+
+> Run `phx shift --config captain-claude.json claude-captain --keeper`. Only act on a
+> `wake_candidate` or `reopen_candidate`. Use native session discovery to identify the exact
+> existing session by the `app_session` in the result. For a `reopen_candidate`, if the
+> installed Desktop offers its native open-existing-session tool, ask it to open that exact
+> session in split view. Leave an approval card for the owner and stop on a refusal. Once
+> opened, check the session again. If Desktop resumed interrupted work, let it finish.
+> For either candidate, send its `message` through native cross-session messaging only when
+> the exact session is reachable, idle, and clear of approval prompts. Check the task's run
+> history and attempt each action at most once per Captain ID and heartbeat timestamp.
+> If native discovery definitively cannot reach that exact bound session or the app refuses
+> recovery, run the same keeper command with `--app-recovery-refused <captain_id> <heartbeat_at>`
+> from the candidate. Do not report a busy session, pending approval, unavailable API or
+> uncertain action history as a refusal. Leave the session alone in those cases.
+> Never call `start_session`, open a terminal, or change approvals or permission mode.
+
+Anthropic documents that Desktop can message a reachable Code session and that an idle Claude
+Code session starts a turn on delivery. Permissions still apply. Desktop local tasks survive
+an app restart and can run once to catch up when the app opens. Each task run starts its own
+session, so the recovery task should only use the existing Captain as the message target.
+[Desktop messaging](https://code.claude.com/docs/en/desktop#message-and-manage-other-sessions) ·
+[Cross-session delivery](https://code.claude.com/docs/en/cross-session-messaging#message-delivery) ·
+[Desktop local schedules](https://code.claude.com/docs/en/desktop-scheduled-tasks#missed-runs)
+
+Desktop v8.23656.0 and later documents opening another local session in split view from a local
+session, with an approval card in some permission modes. Opening can resume work interrupted
+when Desktop quit. An app-local task can check for a missed wake once Desktop has restarted.
+The OS keeper has no documented interface to invoke the native session tool while Desktop
+is closed. The separate `claude --desktop --resume` flow is documented for CLI-originated
+sessions. The app audit verified that native discovery can return a session link. Recovery
+coverage here uses synthetic sessions. [Desktop session reopening](https://code.claude.com/docs/en/desktop#ask-claude-to-open-another-session) ·
+[Desktop CLI handoff](https://code.claude.com/docs/en/desktop#move-a-cli-session-into-desktop) ·
+[App audit](pilots/claude-code-audit.md#desktop-app-sessions-2027-01-01)
+
+If the OS keeper confirms the exact client process stopped, or the local task reports a refusal
+for the current stale heartbeat, the keeper adds one
+**Captain app recovery** notice in Scribe, with the session UUID and the message to send after
+reopening that Code session. If a reconciler notification command is configured, it also
+receives the notice. A later pass clears the notice once the Captain is live, ended, stopped
+under the charter, or has a successor. The keeper leaves an API outage, a pending launch,
+and a session with recent activity alone. If the process is unknown, the local task can only
+proceed with the app's own evidence that the exact session is reachable and idle.
 
 ### Launch an app writer
 

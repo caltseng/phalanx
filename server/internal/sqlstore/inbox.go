@@ -13,7 +13,7 @@ import (
 func (tx *Tx) inputWaitVersion(id, version string) string {
 	return `(SELECT version FROM transition_history WHERE execution_id=` + id + ` AND version<=` + version +
 		` AND event NOT IN (` + tx.text("steer") + `,` + tx.text("independent_review_required") + `,` +
-		tx.text("independent_review") + `,` + tx.text("ready_revoked") + `) ORDER BY version DESC LIMIT 1)`
+		tx.text("independent_review") + `,` + tx.text("ready_revoked") + `,` + tx.text("host_merge") + `) ORDER BY version DESC LIMIT 1)`
 }
 
 func (tx *Tx) InputWaitDetails(id string, version int64) (string, error) {

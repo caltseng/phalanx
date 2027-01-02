@@ -118,6 +118,13 @@ func (tx *Tx) HistoryDetails(id string, version int64) (string, error) {
 	return result, err
 }
 
+func (tx *Tx) StopIntentDetails(id string) (string, error) {
+	var result string
+	err := tx.conn.QueryRowContext(tx.ctx, `SELECT details_json FROM transition_history
+		WHERE execution_id=? AND event<>`+tx.text("host_merge")+` ORDER BY version DESC LIMIT 1`, id).Scan(&result)
+	return result, err
+}
+
 func (tx *Tx) HasOutstandingWork(executionID string) (bool, error) {
 	var found bool
 	err := tx.conn.QueryRowContext(tx.ctx, `SELECT EXISTS (SELECT 1 FROM attempts WHERE execution_id=? AND ended_at IS NULL)

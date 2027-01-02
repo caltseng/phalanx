@@ -29,6 +29,9 @@ func TestMaintenanceWakeOfflineUpgradeAndRollback(t *testing.T) {
 	// Roll back to the schema before migration 010 (maintenance_wake) and every later migration.
 	const wakeVersion = 10
 	prior := set[:wakeVersion-1]
+	exec(t, db, "DROP TABLE phalanx.merge_requests")
+	exec(t, db, "DROP TABLE phalanx.merge_authorizations")
+	exec(t, db, "DROP TABLE phalanx.issue_scout_cursors")
 	exec(t, db, "DROP INDEX phalanx.reconciler_closed_outcome")
 	exec(t, db, "DROP INDEX phalanx.reconciler_stopped_primary")
 	exec(t, db, "DROP TABLE phalanx.maintenance_wake")
