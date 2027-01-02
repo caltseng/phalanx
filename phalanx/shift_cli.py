@@ -16,6 +16,7 @@ from .client_check import client_check, client_mismatch
 from .codex_rpc import endpoint as codex_endpoint
 from .file_lock import wait_file_lock
 from .flag_actions import escalate, review_flag
+from .issue_scout_client import issue_imports
 from .json_utils import print_json
 from .maintenance import (
     DAILY_LIMIT, exact_reclaim, maintenance, maintenance_status, reconcile_maintenance,
@@ -122,6 +123,10 @@ def configure_shift_parser(shift):
     current = actions.add_parser("current", parents=[shared],
                                  help="resolve a live active Captain by binding or global uniqueness")
     current.add_argument("--session-ref", help="exact provider-scoped reference verified in the native runtime")
+    imports = actions.add_parser("issue-imports", parents=[shared],
+                                 help="list earlier issue imports linked to an item filed for something else (read-only)")
+    imports.add_argument("--needs-decision", action="store_true",
+                         help="show only looks_skipped and unclear entries")
     intake = actions.add_parser("intake", parents=[shared],
                                 help="admit runtime-verified owner-delegated work (also needs owner token)")
     intake.add_argument("--captain", required=True)
@@ -821,6 +826,7 @@ def run_shift(args):
             "status": lambda: {**shift.status(api, charter, args.captain or args.as_captain),
                                "dashboard_url": config["base_url"].rstrip("/") + "/operator/"},
             "current": lambda: api(captain_lookup_route(args.session_ref)),
+            "issue-imports": lambda: issue_imports(api, needs_decision=args.needs_decision),
             "action": lambda: api(f"/v1/items/{_q(args.item)}/captain-actions", body={
                 "captain_id": args.captain, "action": args.action, "reason": args.reason}),
             "hold": lambda: _hold_command(api, args),

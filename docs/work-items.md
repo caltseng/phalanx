@@ -159,15 +159,17 @@ Decline also settles issues covered by running or closed items, which can't be e
 filed for a different source issue never holds back the issues it cites.
 
 **Review earlier imports.** Older servers counted a mention as coverage.
-`GET /v1/issue-scout/imports` (any board reader) lists, without changing anything,
-imported issues whose linked item has a different `source_issue` or none. `assessment` is:
+`phx shift issue-imports` (`GET /v1/issue-scout/imports`) lists, without changing anything,
+imported issues whose linked item has a different `source_issue` or none. Add
+`--needs-decision` to show only `looks_skipped` and `unclear` entries. `assessment` is:
 
 - `looks_skipped`: the item only seems to cite the issue, so it was probably never worked on.
 - `unclear`: the issue is the item's only issue link; read the item.
 - `covered`: the item was imported under the issue's own key, or has a `Covers` link.
 
 Nothing is imported again automatically. For an issue the Captain decides was wrongly skipped,
-run [`phx ingest-issue`](#import-a-github-issue). The original link stays listed.
+run the entry's `import_command`, a [`phx ingest-issue`](#import-a-github-issue) call that needs
+the owner and GitHub tokens. The original link stays listed.
 
 ### Source issue closure
 
