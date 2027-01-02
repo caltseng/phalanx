@@ -222,9 +222,12 @@ func TestMaintenancePassMakesProgressAfterUpstreamTimeout(t *testing.T) {
 		t.Fatal(err)
 	}
 	app.Store = &slowFirstMaintenanceWrite{Store: app.Store}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	// The stalled unit waits out its whole budget, and the healthy units share the
+	// same limit. Single commits on slow Windows runners have exceeded one second.
+	const unitTimeout = 2 * time.Second
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	if next, err := app.RunMaintenancePass(ctx, 100*time.Millisecond, 400*time.Millisecond); !errors.Is(err, context.DeadlineExceeded) ||
+	if next, err := app.RunMaintenancePass(ctx, time.Second, unitTimeout); !errors.Is(err, context.DeadlineExceeded) ||
 		!strings.Contains(err.Error(), "upstream refresh") || next != nil {
 		t.Fatal("failed unit should trigger transport retry", next, err)
 	}
@@ -238,7 +241,7 @@ func TestMaintenancePassMakesProgressAfterUpstreamTimeout(t *testing.T) {
 	}
 	retry, retryCancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer retryCancel()
-	if next, err := app.RunMaintenancePass(retry, time.Second, time.Second); err != nil || next != nil {
+	if next, err := app.RunMaintenancePass(retry, time.Second, unitTimeout); err != nil || next != nil {
 		t.Fatal("replay should drain the failed job", next, err)
 	}
 }
