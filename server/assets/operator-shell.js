@@ -195,7 +195,8 @@
       return {
         kind: row.kind, itemId: row.item_id, executionId: row.execution_id, captainId: row.captain_id,
         reason: row.reason, recovery: row.recovery, firstSeen: row.first_seen,
-        notifyOwner: row.notify_owner === true, source: row.source
+        notifyOwner: row.notify_owner === true, source: row.source,
+        sessionId: row.session_id, retained: row.retained === true
       };
     }
 
@@ -347,7 +348,10 @@
       },
       async flags({ signal }) {
         return projected("/v1/flags", signal, page => ({
-          flags: Array.isArray(page.flags) ? page.flags.map(flag) : [], nextCursor: null
+          flags: Array.isArray(page.flags) ? page.flags.map(flag) : [], nextCursor: null,
+          subjects: Object.fromEntries(Object.entries(page.subjects || {}).map(([id, subject]) => [id, {
+            title: subject.title, repo: subject.repository_id, prUrl: safeUrl(subject.pr_url, { httpsOnly: true })
+          }]))
         }));
       }
     };

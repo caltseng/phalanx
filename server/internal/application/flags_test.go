@@ -135,6 +135,37 @@ func TestFlagDerivationsRespectPerFamilyBoundWithoutLifecycleEffects(t *testing.
 	}
 }
 
+func TestFlagsNameTheirWorkWithoutChangingFlagRecords(t *testing.T) {
+	app, db := writerStore(t, 2, 1)
+	ctx := context.Background()
+	const url = "https://github.com/example/service/pull/7"
+	if _, err := db.Exec("UPDATE executions SET state_json=json_set(state_json,'$.primary_pr',?) WHERE id='execution'", url); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("UPDATE work_items SET request_json=json_set(request_json,'$.goal','Add export') WHERE id='up'"); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []contract.FlagKey{{Kind: "synthetic", ItemID: "up", ExecutionID: "execution"}, {Kind: "synthetic"}} {
+		if _, err := app.RaiseFlag(ctx, contract.Flag{FlagKey: key, Reason: "reason", Recovery: "recovery"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	raw, err := app.Flags(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	subjects := raw.(map[string]any)["subjects"].(map[string]flagSubject)
+	subject := subjects["execution"]
+	var repository string
+	if err := db.QueryRow("SELECT repository_id FROM work_items WHERE id='up'").Scan(&repository); err != nil {
+		t.Fatal(err)
+	}
+	if len(subjects) != 1 || subject.Title != "Add export" || subject.RepositoryID != repository ||
+		subject.PRURL == nil || *subject.PRURL != url {
+		t.Fatalf("flag subjects = %+v", subjects)
+	}
+}
+
 func TestScopedWriterFlagsDoNotLeakUnrelatedStoredFlags(t *testing.T) {
 	app, db := writerStore(t, 1, 1)
 	ctx := context.Background()

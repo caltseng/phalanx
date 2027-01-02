@@ -74,6 +74,33 @@ confirm it exited, and start the updated supervisor with the same config and sta
 Changing a task action only affects future launches; an orphan can retain the state lock
 even when Task Scheduler shows `Ready`. Never remove the lock file to force a takeover.
 
+### Windows reconciler restart
+
+Configure the scheduled action to run the adopted client's
+`phx deploy run --config <deployment.json> reconciler --log <private-pass-log>`.
+Pass the log as an argument so the client can check the state lock before opening it.
+Use a private path with an existing parent directory. The launcher ties the worker and
+its descendants to a Windows job. Stopping the task or the launcher releases the state
+lock and pass log. The separate API server commits or rolls back each write in a
+transaction. A client stopped during a request may lose the response, and the next
+pass reconciles the recorded effects.
+
+After updating the action, run this command from the adopted client.
+
+```powershell
+phx reconcile --restart --state "<state-dir>" --windows-task "<task name>"
+```
+
+The command stops the task, checks that the recorded old process exited and the state
+lock became available, starts the updated action, and waits up to two minutes for a
+clean pass from the expected client fingerprint. If a legacy orphan still holds the lock,
+the command reports the last recorded PID and client revision. Verify the old process
+tree and stop it before retrying. Startup failures are written to stderr and, with
+`--log`, to `reconciler-startup-errors.log` in the state directory even when the pass log
+cannot be opened.
+
+### Reconciler status
+
 From the adopted snapshot, run
 `phx reconcile --status --state <state-dir> --since <cutover-time-with-timezone>`.
 On Windows, add `--windows-task "<task name>"` to check the scheduler's last result.
@@ -83,9 +110,8 @@ is not a failed launch. One-shot runs cannot satisfy the live-service check. For
 checks, omit `--since`. On failure, restore backups and verify the restored service before
 releasing the launch hold.
 
-Append supervisor stdout and stderr to private logs and preserve the reconciler's exit
-code. Task Scheduler's exit 1 alone cannot distinguish a held state lock from a startup
-or configuration error.
+For other supervisors, append stdout and stderr to private logs and preserve the
+reconciler's exit code.
 
 Server fences protect replay of completed observations and check results; an interrupted
 check publishes no partial result. The OS releases the lock when its owner exits, but if

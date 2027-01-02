@@ -146,6 +146,21 @@ class GitHubClientTests(unittest.TestCase):
         self.assertEqual([r.full_url for r in self.requests], [f"{API}/graphql"] * 2)
         self.assertEqual([json.loads(r.data)["variables"]["after"] for r in self.requests], [None, "c1"])
 
+    def test_recent_first_parents_skip_merged_side_commits(self):
+        tip, side, older = "1" * 40, "2" * 40, "3" * 40
+        ref = {"ref": "refs/heads/main", "object": {"type": "commit", "sha": tip}}
+
+        def commit(sha, *parents):
+            return {"sha": sha, "parents": [{"sha": parent} for parent in parents]}
+        self.responses.extend([response(ref), response([
+            commit(tip, older, side), commit(side, older), commit(older, BASE)])])
+        self.assertEqual(self.client.get_recent_first_parents("main"), (tip, older))
+        self.assertEqual(self.requests[1].full_url, f"{API}/repos/owner/repo/commits?sha={tip}&per_page=100")
+        for invalid in ([], {"message": "no"}, [{"sha": tip}]):
+            self.responses.extend([response(ref), response(invalid)])
+            with self.subTest(invalid=invalid), self.assertRaises(GitHubError):
+                self.client.get_recent_first_parents("main")
+
     def test_checks_and_statuses_use_sha_and_paginate_independently(self):
         url = f"{API}/repos/owner/repo/commits/{HEAD}"
         self.responses.extend([

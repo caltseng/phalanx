@@ -197,6 +197,7 @@ in its existing final scan. It returns the original error if the report is still
 due or the scan cannot establish its state. It does not replay a write, extend
 either deadline, or change SQLite durability or the fenced wake path. The test is
 [re-enabled](#re-enabled-2027-01-01) and runs again in the required Windows **Go foundation** job.
+It failed there again on 2027-01-02; see the [commit-time fix](#windows-go-maintenance-commit-time).
 
 ### Re-enabled 2027-01-01
 
@@ -233,6 +234,58 @@ and the old test did not fail in 224 consecutive repeats in
 The test now runs the installed Node and npm, so it has no copied executable to delete. An
 empty `node.exe` first on `PATH` still proves that the checks use the Node beside npm. The new
 version passed 40 consecutive repeats in the same diagnostic job.
+
+### Windows Go upstream-timeout pass
+
+`TestMaintenancePassMakesProgressAfterUpstreamTimeout` was fixed without a quarantine (item
+`4785d65487964824b10cd336cb475eba--stop-the-go-test-testmaintenancepassmake`). It failed in
+[a main run](https://github.com/caltseng/phalanx/actions/runs/53206806645/job/164766293525) with
+the upstream job retained and the report stored, as intended, but the audit still pending.
+
+The [runner artifact](https://github.com/caltseng/phalanx/actions/runs/53206806645)
+`go-tests-windows-latest` holds the assertion (`1 1 1 <nil>`). The test's one-second pass
+gave every unit 150 ms, including the healthy audit. The audit's own error was not logged, but a
+200 ms stall added to its write reproduces the exact failure. Only the test is affected: an
+audit that times out keeps its cursor and the pass returns an error for retry, and hosted
+maintenance allows about four seconds per unit. The report-load failure above also came from
+slow writes, but there a commit's outcome was unknown.
+
+Each unit now gets two seconds, because the soak above saw single commits exceed one. The
+stalled unit still waits out its whole budget, and the assertions are unchanged. A fake
+clock (`testing/synctest`) is not suitable here: SQLite's Windows retries for briefly locked
+files sleep through Go's clock, so they would be used up instantly.
+
+### Windows Go maintenance commit time
+
+`TestMaintenancePassDrainsPagesUnderReportLoad` failed again on 2027-01-02 in
+[a PR run](https://github.com/caltseng/phalanx/actions/runs/53242854101/job/164881953405)
+that did not change it, hours after it was re-enabled. Item
+`8d47160cca1a4438ae7de6079af131d6--stop-testmaintenancepassdrainspagesunder` fixed it without
+another quarantine. This time the upstream refresh's `COMMIT` ran past the test's one-second unit
+budget. `9f25222` reconciles only report commits, so the pass correctly returned the error.
+
+[A diagnostic run](https://github.com/caltseng/phalanx/actions/runs/53244851649) timed the test on
+ten fresh Windows runners inside the full **Go foundation** load, with the budgets below:
+
+| Measurement | Samples | Median | Maximum | Over 1 s |
+| --- | --- | --- | --- | --- |
+| SQLite `COMMIT`, including setup | 2,080 | 227 ms | 8,978 ms | 15 |
+| Maintenance unit | 840 | 215 ms | 3,212 ms | 3, including an upstream refresh at 1,446 ms |
+| Separate 4 KiB write and flush | 3,105 | 19 ms | 1,412 ms | 4 |
+| Overshoot of a 10 ms sleep | 3,105 | 0 ms | 9 ms | 0 |
+
+Plain flushes stalled while sleeps stayed on time, so the delay is in runner storage, not CPU
+scheduling or SQLite locking. Two of the ten replicas had a unit over the old one-second budget.
+The soak ran the test without competing Go packages, so its 250 passes did not cover this load.
+
+Production does not use the failing path: only tests call `RunMaintenancePass`. Local SQLite
+servers run background maintenance without a per-commit deadline. Hosted maintenance uses
+PostgreSQL with about four seconds per unit; a timeout there returns 503 for a retry, and
+refresh pages resume from their saved cursor.
+
+Passes whose units should all succeed now use 30-second unit and five-minute pass limits, which
+only catch hangs. The same change covers the unknown-commit and shutdown tests, which had the
+same one-second budget. Assertions are unchanged, and all ten diagnostic replicas passed.
 
 ## Phalanx stabilization register
 

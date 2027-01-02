@@ -12,6 +12,7 @@ from pathlib import Path
 import sys
 import time
 
+from . import codex_install
 from .charter import ShiftError
 from .claude_code import _same_path
 from .codex_rpc import AppServer, ProtocolMismatch, RequestError, SOCKET_REPAIR, STDIO_REPAIR
@@ -21,6 +22,8 @@ from .git import git_text
 
 READINESS_METHOD = "windowsSandbox/readiness"
 SANDBOX_REPAIR = ("Restore native Windows sandbox readiness in Codex, then retry on the next Captain heartbeat")
+INSTALL_REPAIR = ("Restart only that app-server from the current installation, as docs/codex-launch.md describes "
+                  "under Recover a stale Windows app-server, then retry on the next Captain heartbeat")
 
 
 def _unknown_method(error, method):
@@ -30,35 +33,45 @@ def _unknown_method(error, method):
 def readiness(*, command=None, socket_path=None, timeout=5):
     """Inspect the launch endpoint without opening a thread, running a command or setting up Windows."""
     result = {"app_server": "unavailable", "windows_sandbox": "unknown", "blocker": None}
+    repair = STDIO_REPAIR if command else SOCKET_REPAIR
     try:
         with AppServer(command, timeout, socket_path=socket_path, proxy=True, experimental=True) as server:
             result["app_server"] = "reachable"
             try:
-                reply = server.call(READINESS_METHOD)
-            except RequestError as error:
-                if not _unknown_method(error, READINESS_METHOD):
-                    raise
-                result["windows_sandbox"] = "unsupported"
-                return result
-            status = reply.get("status") if isinstance(reply, dict) else None
-            platform = server.hello.get("platformOs", sys.platform)
-            if status not in ("ready", "notConfigured", "updateRequired"):
-                result["blocker"] = f"Codex returned an unrecognized Windows sandbox status. {SANDBOX_REPAIR}."
-                return result
-            result["windows_sandbox"] = status
-            if status == "updateRequired" or (status == "notConfigured" and platform in ("windows", "win32")):
-                result["blocker"] = f"Codex Windows sandbox reports {status}. {SANDBOX_REPAIR}."
+                _check_sandbox(server, result)
+            except (OSError, RequestError):
+                result["blocker"] = f"Codex app-server initialized but could not report sandbox readiness. {repair}."
+            # A removed installation breaks every native command, so its repair comes first.
+            missing = codex_install.missing_component(server)
+            if missing:
+                result.update(app_server="stale_installation", blocker=(
+                    f"Codex app-server is reachable, but its installed {missing} is missing, usually after a "
+                    f"desktop app update. {INSTALL_REPAIR}."))
     except ImportError:
         result["blocker"] = "Codex socket client dependency is missing. Adopt the current Phalanx client and retry."
     except ProtocolMismatch as error:
         result.update(app_server="protocol_mismatch", blocker=str(error))
     except (OSError, RequestError):
-        repair = STDIO_REPAIR if command else SOCKET_REPAIR
-        if result["app_server"] == "reachable":
-            result["blocker"] = f"Codex app-server initialized but could not report sandbox readiness. {repair}."
-        else:
-            result["blocker"] = f"Codex app-server could not initialize over the configured transport. {repair}."
+        result["blocker"] = f"Codex app-server could not initialize over the configured transport. {repair}."
     return result
+
+
+def _check_sandbox(server, result):
+    try:
+        reply = server.call(READINESS_METHOD)
+    except RequestError as error:
+        if not _unknown_method(error, READINESS_METHOD):
+            raise
+        result["windows_sandbox"] = "unsupported"
+        return
+    status = reply.get("status") if isinstance(reply, dict) else None
+    platform = server.hello.get("platformOs", sys.platform)
+    if status not in ("ready", "notConfigured", "updateRequired"):
+        result["blocker"] = f"Codex returned an unrecognized Windows sandbox status. {SANDBOX_REPAIR}."
+        return
+    result["windows_sandbox"] = status
+    if status == "updateRequired" or (status == "notConfigured" and platform in ("windows", "win32")):
+        result["blocker"] = f"Codex Windows sandbox reports {status}. {SANDBOX_REPAIR}."
 
 
 def _git_dirs(worktree):
