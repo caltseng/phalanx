@@ -1,6 +1,7 @@
 package sqlstore
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 
@@ -31,6 +32,33 @@ func (tx *Tx) StoredFlags(executionID string) ([]storage.FlagRecord, error) {
 	for rows.Next() {
 		row, err := scanFlag(rows)
 		if err != nil {
+			return nil, err
+		}
+		result = append(result, row)
+	}
+	return result, rows.Err()
+}
+
+func (tx *Tx) FlagSubjects(executionIDs []string) ([]storage.FlagSubject, error) {
+	keys, err := json.Marshal(executionIDs)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := tx.conn.QueryContext(tx.ctx, `SELECT execution.id,item.repository_id,`+tx.json("item.request_json", "goal")+`,title.title,
+		COALESCE(`+tx.json("execution.state_json", "primary_pr")+`,pr.url)
+		FROM executions execution JOIN work_items item ON item.id=execution.item_id
+		LEFT JOIN item_titles title
+		ON title.item_id=item.id AND title.revision=(SELECT max(revision) FROM item_titles WHERE item_id=item.id)
+		LEFT JOIN operator_pr pr ON pr.execution_id=execution.id
+		WHERE execution.id IN (`+tx.jsonStrings()+`)`, string(keys))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := []storage.FlagSubject{}
+	for rows.Next() {
+		var row storage.FlagSubject
+		if err := rows.Scan(&row.ExecutionID, &row.RepositoryID, &row.Goal, &row.DisplayTitle, &row.PRURL); err != nil {
 			return nil, err
 		}
 		result = append(result, row)
