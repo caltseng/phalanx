@@ -209,7 +209,8 @@
     return box;
   }
 
-  function renderDetail(item, flags, now, { detail, versionMismatch, expandedAt, captains, recordReport, retryControl }) {
+  function renderDetail(item, flags, now, { detail, versionMismatch, expandedAt, captains, recordReport, retryControl,
+    handoffControl }) {
     const box = h("div", { class: "detail", id: "detail-" + item.id, role: "region", "aria-label": "Details: " + item.title });
     box.style.setProperty("--since", expandedAt - now + "ms");
     const data = detail?.data;
@@ -276,6 +277,9 @@
       ]],
       ["People", [
         ["Managing Captain", !item.closedAt && itemCaptain(item, captains, true)],
+        ["Handed off", item.handoff && h("span", {}, "by the owner to ", captainReference(item.handoff.captainId, captains),
+          " · ", ago(item.handoff.at, now))],
+        ["Takeover", !stale && handoffControl?.({ item })],
         ["Writer", writer && h("span", {},
           sessionNode(writer, { "aria-label": "Open writer session" }, writer.name || "session"),
           writer.state === "launching" ? h("span", { class: "faint", text: " · unverified" })

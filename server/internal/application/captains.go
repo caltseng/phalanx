@@ -222,72 +222,6 @@ func (a *App) RetireCaptain(ctx context.Context, id string, request contract.Cap
 	return result, err
 }
 
-func (a *App) TransferCaptain(ctx context.Context, id string, request contract.CaptainTransfer, actor string) (any, error) {
-	var result any
-	err := a.Store.Write(ctx, func(tx storage.Tx) error {
-		var err error
-		payload := map[string]any{"actor": actor, "request": request}
-		result, err = replay(tx, "captain-transfer", &id, payload, func() (any, error) {
-			source, err := captainRow(tx, id)
-			if err != nil {
-				return nil, err
-			}
-			if source.HeartbeatAt != request.ExpectedHeartbeatAt || source.SessionRef != request.SourceSessionRef {
-				return nil, &Conflict{"Source Captain registration changed; inspect its binding and heartbeat again"}
-			}
-			destination, err := captainRow(tx, request.DestinationCaptainID)
-			if err != nil {
-				return nil, err
-			}
-			if destination.SessionRef != request.DestinationSessionRef {
-				return nil, &Conflict{"Destination Captain binding changed; inspect the live registration again"}
-			}
-			sourceKey := recordedSessionKey(source.SessionRef, "")
-			destinationKey := recordedSessionKey(destination.SessionRef, "")
-			if !sourceKey.native() || !destinationKey.native() || sourceKey == destinationKey {
-				return nil, &Conflict{"Transfer requires two distinct provider-scoped native Captain bindings"}
-			}
-			now := a.Clock().UTC()
-			sourceGone, err := captainGone(source)
-			if err != nil {
-				return nil, err
-			}
-			if source.State == "ended" || now.Before(sourceGone) {
-				return nil, &Conflict{"Source Captain must be stale and not already ended"}
-			}
-			destinationGone, err := captainGone(destination)
-			if err != nil {
-				return nil, err
-			}
-			if destination.State != "active" || !now.Before(destinationGone) {
-				return nil, &Conflict{"Destination Captain must be live and active"}
-			}
-			writers, err := tx.OpenCaptainWriters(id)
-			if err != nil {
-				return nil, err
-			}
-			if err := tx.TransferCaptainWriters(id, destination.ID); err != nil {
-				return nil, err
-			}
-			stamp := timestamp(now)
-			note := firstRunes("Owner-directed transfer to "+destination.ID+": "+request.Reason, 16000)
-			if err := tx.EndCaptain(id, note, stamp); err != nil {
-				return nil, err
-			}
-			if _, err := tx.ClearFlag("captain_stale", "", "", id); err != nil {
-				return nil, err
-			}
-			return map[string]any{
-				"source_captain_id": id, "actor": actor, "transferred_at": stamp,
-				"destination_heartbeat_at": destination.HeartbeatAt, "request": request,
-				"transferred_writers_and_intents": writers,
-			}, nil
-		})
-		return err
-	})
-	return result, err
-}
-
 type parsedCaptainPickup struct {
 	contract.Pickup
 	runtime string
@@ -551,16 +485,18 @@ func (a *App) CaptainHeartbeat(ctx context.Context, id string, request contract.
 		if err != nil {
 			return err
 		}
-		order := map[string]int{"active": 0, "ending": 1, "ended": 2}
-		if order[request.State] < order[row.State] {
-			return &Conflict{"A Captain that is " + row.State + " cannot become " + request.State + ". Register a new Captain"}
-		}
 		if row.State == "ended" {
-			if _, err := tx.Receipt("captain-transfer", id); err == nil {
-				return &Conflict{"A transferred Captain cannot update its ended registration"}
+			// A live source learns here that the owner handed its shift on, so it must not re-register.
+			if _, err := tx.Receipt(shiftHandoffScope, id); err == nil {
+				return &Conflict{"The owner handed this shift to another Captain. Stop coordinating and don't register " +
+					"again or start a successor; see this registration's handoff_note"}
 			} else if err != storage.ErrNotFound {
 				return err
 			}
+		}
+		order := map[string]int{"active": 0, "ending": 1, "ended": 2}
+		if order[request.State] < order[row.State] {
+			return &Conflict{"A Captain that is " + row.State + " cannot become " + request.State + ". Register a new Captain"}
 		}
 		if request.Pickup != nil || request.CharterRevision != row.CharterRevision {
 			pickup := contract.Pickup{Repositories: map[string]*string{}}
@@ -840,6 +776,12 @@ func (a *App) CaptainAction(ctx context.Context, itemID string, request contract
 				return nil, &Missing{"Work item not found"}
 			}
 			if err != nil {
+				return nil, err
+			}
+			if request.Action == ownerHandoffAction {
+				return nil, &Conflict{"Only the owner's handoff records the " + ownerHandoffAction + " action"}
+			}
+			if err := requireHandoffCaptain(tx, row.ID, request.CaptainID, a.Clock()); err != nil {
 				return nil, err
 			}
 			id, err := a.ID()

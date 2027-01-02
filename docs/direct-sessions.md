@@ -220,43 +220,68 @@ staleness, an API outage or an unknown lookup. Retirement doesn't move the heart
 retired registration can still be removed later once it owns no open writers. Repeating the
 request returns the original immutable receipt.
 
-## Owner-directed Captain transfer
+## Hand work to another Captain
 
-Use ordinary retirement when a native lookup establishes loss or inactivity. When a
-runtime failure prevents an exact source Captain from coordinating and that evidence
-is unavailable, the owner may direct a transfer after its registration becomes stale.
-Start or identify an already-live destination Captain. Verify both exact provider-scoped
-session references and registration IDs, and read the source's latest `heartbeat_at`.
+The owner can move one item, several items or a whole shift to any live Captain, on any
+runtime, while the current Captain is still working. No charter edit or new item is needed.
 
-```text
-phx shift transfer-captain --source <source-id> --source-session-ref <source-ref>
-  --expected-heartbeat-at <source-heartbeat> --destination <destination-id>
-  --destination-session-ref <destination-ref> --reason "<why the source is unavailable>"
-```
+1. Keep the Captain that should take over open. Scribe's Captains section lists the live ones.
+2. In Scribe, signed in as the owner, choose **Hand off…** on the current Captain or **Hand off
+   this item…** in an item's details. Or run one of these yourself in a terminal with the
+   owner token and type `yes`:
 
-Pass those arguments in one command with the configured owner credential. The CLI
-calls `POST /v1/captains/{captain_id}/transfer`, whose path names the source. The API
-atomically ends the stale source, clears its stale flag and assigns open writer and
-launch-intent records to the destination. The source heartbeat is preserved as evidence.
-A recovered source heartbeat or an inactive destination prevents transfer. The receipt
-records the authenticated actor, reason, bindings and each moved record's confirmation
-and abandonment status. Retry the exact request with the same owner identity to retrieve
-the receipt. A competing request against the same source conflicts.
+   ```text
+   phx handoff <item> [<item>...] --to <captain> --reason "<why>"
+   phx handoff --from <captain> --to <captain>
+   ```
 
-Coordination transfer keeps each writer's runtime, native session, attempt, credential
-and worktree on its original host. Keep live writers running and use verified native
-tools for their runtime when interaction is needed. For an unconfirmed intent, reconcile
-the original native launch before taking further launch action. Surface unavailable
-native sessions and missing local work as concrete blockers on the affected item.
+3. Read the result. It lists anything the new Captain still cannot do for each item.
 
-On the same host, check the existing worktree and verify checkout mapping, remote and
-native trust before touching it. A later cross-machine recovery needs independently
-verified checkout and trust, its own scoped credentials, and a way to preserve and
-recover local progress. Check for uncommitted changes and unpublished commits on the
-original host. Before any separate writer replacement, verify the old native session
-has stopped, outstanding effects are reconciled, and the server ends the old binding
-and fences its credential. Leave unresolved work blocked when those facts cannot be
-verified. Existing waits, attempts, review and CI evidence still govern delivery.
+The new Captain picks the work up on its next wake.
+
+**What moves.** Coordination only. An open writer keeps its session, credential, attempt,
+branch, worktree, uncommitted drafts, PR, review history and pending question. The new
+Captain becomes its owner and keeps or replaces it. CI, independent review, merge authority,
+repository trust and sandbox limits don't change. `--from` also ends the source registration;
+its next heartbeat is refused with the reason, and it must not register again.
+
+**One writer.** While the new Captain is live and active, every other Captain is refused when
+it registers, replaces, withdraws or holds that work, and queued items are offered only to
+the new Captain. If it ends, hands over to its own successor or goes stale, normal [recovery](recovery.md) applies. A writer that
+was handed over can be ended or replaced only after `phx shift writer ... --state stopped`
+records its stop. The Captain that launched it can still report that state, even after its shift ends,
+because a Captain on another runtime may be unable to see or stop the session. If nobody can
+confirm the stop, keep the writer. If the work returns to the Captain that launched the writer,
+that Captain replaces it as usual.
+
+**Proof.** `POST /v1/handoffs` accepts only the owner token or an owner Google session, and
+refuses requests that carry a Captain's identity. The new Captain reads `handoff` from `phx shift
+status` or the item itself, so it never relies on a relayed message. `phx handoff` needs an
+interactive terminal, and a local board without sign-in has no handoff control. The server
+cannot tell the owner from an agent that was given the owner token and calls the API directly.
+Keep that token out of agent sessions, or use [Google sign-in](google-sign-in.md), when you
+need that distinction; `authenticated_by` shows which was used.
+
+The body takes `destination_captain_id`, an optional `reason`, and either `item_ids` (up to 100)
+or `source_captain_id`. Each request needs an `Idempotency-Key`. Scribe's retry reuses it, and the CLI prints one to
+pass with `--key`. Repeating a request returns its original receipt without undoing a later
+handoff; reusing the key for a different request is refused. Either every named item moves or none does.
+
+Across machines, the worktree and unpushed commits stay on the original host. Publish or
+copy them before replacing the writer there.
+
+### Handed-over work
+
+For Captains:
+
+- `owner_handoffs` in `phx shift status` lists work the owner gave you. Confirm it from the
+  item's server `handoff`; a relayed message is not proof. Never request a handoff yourself.
+- Keep the item's writer. To replace it, verify that its session stopped, record
+  `phx shift writer ... --state stopped`, then launch with `--replaces`.
+- When your own work is handed away, stop acting on it. If the new Captain cannot see a writer
+  session that you can, report its state after checking it.
+- When your heartbeat says the owner handed off your shift, stop without registering again or
+  starting a successor.
 
 ## Failure and recovery
 

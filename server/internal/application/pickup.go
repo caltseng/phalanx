@@ -33,6 +33,7 @@ type pickupContext struct {
 	Captains    []pickupCaptain
 	StaleReady  map[string][]stalePickupCaptain
 	Holds       map[string]string
+	Handoffs    map[string]itemHandoff
 	admissionContext
 	Admission map[Stage]*string
 }
@@ -76,6 +77,9 @@ func pickupSnapshot(tx storage.Tx, now time.Time) (pickupContext, error) {
 		if _, live := result.Live[hold.CaptainID]; live {
 			result.Holds[hold.ExecutionID] = hold.Reason
 		}
+	}
+	if result.Handoffs, err = openHandoffs(tx); err != nil {
+		return result, err
 	}
 	result.admissionContext, err = admissionSnapshot(tx, nil, now)
 	if err != nil {
@@ -200,9 +204,18 @@ func pickupDecisionForState(row storage.QueueProjection, state State, now time.T
 	if hold := current.Holds[row.ID]; hold != "" {
 		return blockedPickup("held", hold, "A Captain launches it, records another action or the version changes"), nil
 	}
-	stale := current.StaleReady[row.RepositoryID]
+	stale, candidates := current.StaleReady[row.RepositoryID], current.Captains
+	if handoff, exists := current.Handoffs[row.ID]; exists {
+		// Only the Captain the owner chose picks it up while that Captain is live and active.
+		for _, captain := range candidates {
+			if captain.ID == handoff.DestinationCaptainID {
+				stale, candidates = nil, []pickupCaptain{captain}
+				break
+			}
+		}
+	}
 	captains, unknown := []pickupCaptain{}, []string{}
-	for _, captain := range current.Captains {
+	for _, captain := range candidates {
 		if !captain.Initialized && len(captain.Repositories) == 0 {
 			unknown = append(unknown, describePickupCaptain(captain.ID, captain.Runtime))
 		} else {
