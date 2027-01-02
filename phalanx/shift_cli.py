@@ -825,7 +825,7 @@ def run_shift(args):
                 "captain_id": args.captain, "action": args.action, "reason": args.reason}),
             "hold": lambda: _hold_command(api, args),
             "record-delivery": lambda: _record_delivery_command(api, config, args),
-            "escalate": lambda: escalate(api, args.item, args.execution, reason=args.reason,
+            "escalate": lambda: escalate(api, args.captain, args.item, args.execution, reason=args.reason,
                                          action=args.action, clear=args.clear),
             "review-flag": lambda: review_flag(api, args.item, args.execution, args.kind, args.outcome,
                                                captain_id=args.captain),

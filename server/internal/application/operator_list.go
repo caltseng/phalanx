@@ -454,17 +454,18 @@ func (a *App) operatorOverview(ctx context.Context, request contract.OperatorQue
 			case "running":
 				name = "running"
 			case "waiting_for_input":
+				// Stopping work no longer takes an answer; operatorNextStepFor names who acts instead.
 				name = "needs_you"
-				if row.WaitTrigger == captainReply {
+				if row.Stopping || waitsOnCaptain(row.WaitTrigger) {
 					name = "waiting_on_checks"
 				}
 			case "waiting_for_external":
 				name = "waiting_on_checks"
-				if row.FinalizationStalled {
-					name = "needs_you"
-				}
 			default:
 				return errors.New("Unsupported open execution status")
+			}
+			if row.FinalizationStalled {
+				name = "needs_you"
 			}
 			sections[name] += row.Count
 		}

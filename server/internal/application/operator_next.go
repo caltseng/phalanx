@@ -54,7 +54,7 @@ func operatorNextStepFor(row storage.OperatorRow, state State, decision *PickupD
 		return step("Saving the final report keeps failing", "The owner checks storage and retries saving the report", owner)
 	case state.PendingOutput != nil:
 		return step("Phalanx is saving the final report", "Phalanx retries saving it automatically", server)
-	case state.Status == WaitingForInput && state.Wait != nil && state.Wait.Trigger == captainReply:
+	case state.Status == WaitingForInput && state.Wait != nil && waitsOnCaptain(state.Wait.Trigger):
 		return step(state.Wait.Reason, "A Captain gives direction, or escalates it to the owner", captain)
 	case state.Status == WaitingForInput:
 		return step("The writer asked the owner a question", "The owner answers the open question", owner)

@@ -126,8 +126,9 @@ Everything else belongs to a Captain, a writer, a retry or a CI rerun. The board
 color, badge, icon or count: a row says in neutral text what is happening, and the item's
 Diagnostics list any known problem. Captains still receive every flag through `/v1/flags` and
 their wake output. Questions Phalanx raises itself, such as a PR closed without merging, wait
-on a Captain. The section and the top bar count the same entries; the top bar also covers
-other pages. If the problem list fails to load, the section says so.
+on a Captain, as does work that stopped after five failures. Work that is stopping no longer
+takes an answer, so its question leaves the list and the count. The section and the top bar
+count the same entries; the top bar also covers other pages. If the problem list fails to load, the section says so.
 Question expansion shows prompt/options/default and the exact reply command.
 If the expanded detail read fails, disagrees with the displayed list row, or falls behind
 a newer version already seen in either list, the freshness chip and panel mark the stale

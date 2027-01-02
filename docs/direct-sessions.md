@@ -216,14 +216,15 @@ that already happened, so they stay open until a Captain or the owner
 
 Escalate only a problem that no Captain, writer, retry or rerun can settle, after recovery is
 exhausted. State the problem and exactly what the owner does; it then appears in the
-dashboard's **Needs you** and goes to `notify_command` once.
+dashboard's **Needs you** and goes to `notify_command` once per escalating Captain.
 
 ```text
 phx shift escalate --captain <id> --item <item> --execution <execution> --reason "<problem and why recovery failed>" --action "<what the owner does>"
 phx shift escalate --captain <id> --item <item> --execution <execution> --clear
 ```
 
-The escalation outlives the Captain's shift; each wake lists it until a
+`--captain` must name a live Captain. `captain_id` in `/v1/flags` records who last escalated
+the problem. The escalation outlives that Captain's shift; each wake lists it until any live
 Captain confirms the owner acted and clears it. Ask questions through the writer instead.
 
 ## Retiring stale Captain registrations

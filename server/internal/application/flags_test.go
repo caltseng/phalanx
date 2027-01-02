@@ -582,3 +582,69 @@ func TestProblemsReachTheOwnerOnlyWithoutALiveCaptain(t *testing.T) {
 		}
 	}
 }
+
+func TestEscalationNeedsALiveCaptainAndRecordsWhoEscalated(t *testing.T) {
+	app, db := writerStore(t, 2, 1)
+	ctx := context.Background()
+	now := time.Now()
+	for _, row := range []struct {
+		id, state string
+		heartbeat time.Time
+	}{{"successor", "active", now}, {"ended", "ended", now}, {"silent", "active", now.Add(-48 * time.Hour)}} {
+		if _, err := db.Exec(`INSERT INTO captains(id,session_ref,charter_revision,state,created_at,heartbeat_at)
+			VALUES (?,?,'synthetic-charter',?,?,?)`, row.id, "session-"+row.id, row.state,
+			timestamp(row.heartbeat), timestamp(row.heartbeat)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	key := func(captain string) contract.FlagKey {
+		return contract.FlagKey{Kind: ownerAction, ItemID: "up", ExecutionID: "execution", CaptainID: captain}
+	}
+	escalate := func(captain, reason string) error {
+		_, err := app.RaiseFlag(ctx, contract.Flag{FlagKey: key(captain), Reason: reason, Recovery: "Choose", NotifyOwner: true})
+		return err
+	}
+	open := func() []storage.FlagRecord {
+		t.Helper()
+		var rows []storage.FlagRecord
+		if err := app.Store.Read(ctx, func(tx storage.Tx) error {
+			var err error
+			rows, err = tx.StoredFlags("execution")
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return rows
+	}
+	refused := []string{"", "unknown", "ended", "silent"}
+	for _, captain := range refused {
+		if err := escalate(captain, "problem"); err == nil {
+			t.Errorf("Captain %q escalated without being live", captain)
+		}
+	}
+	if rows := open(); len(rows) != 0 {
+		t.Fatal("a refused escalation was stored", rows)
+	}
+	// An escalation stored before the Captain was recorded is taken over, not duplicated.
+	if _, err := db.Exec(`INSERT INTO flags VALUES (?,'up','execution','','old','Choose',1,'2026-12-01T00:00:00.000000+00:00','stamp')`,
+		ownerAction); err != nil {
+		t.Fatal(err)
+	}
+	for _, captain := range []string{"captain", "successor"} {
+		if err := escalate(captain, "from "+captain); err != nil {
+			t.Fatal(err)
+		}
+		if rows := open(); len(rows) != 1 || rows[0].CaptainID != captain || rows[0].Reason != "from "+captain ||
+			rows[0].FirstSeen != "2026-12-01T00:00:00.000000+00:00" {
+			t.Fatal("the escalation does not name its latest Captain once", rows)
+		}
+	}
+	for _, captain := range refused {
+		if _, err := app.ClearFlag(ctx, key(captain)); err == nil {
+			t.Errorf("Captain %q cleared an escalation without being live", captain)
+		}
+	}
+	if _, err := app.ClearFlag(ctx, key("captain")); err != nil || len(open()) != 0 {
+		t.Fatal("a live Captain could not clear another Captain's escalation", err)
+	}
+}

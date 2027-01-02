@@ -272,8 +272,10 @@ type QuarantineWait struct {
 type OperatorOpenCount struct {
 	Status                       string
 	Blocked, FinalizationStalled bool
-	WaitTrigger                  string
-	Count                        int64
+	// Stopping marks an execution that is ending, including one saving its final record.
+	Stopping    bool
+	WaitTrigger string
+	Count       int64
 }
 
 type OperatorPrerequisite struct {

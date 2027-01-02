@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/caltseng/phalanx/server/internal/sqlite"
@@ -120,13 +121,25 @@ func TestSharedQueriesPreserveStorageContract(t *testing.T) {
 			}
 			rollback := errors.New("leave the fixture unchanged")
 			if err := store.Write(ctx, func(tx storage.Tx) error {
-				waiting := `{"stage":"development","status":"waiting_for_input","target":"checked_in","publication_mode":"ready","final_output":null,"wait":{"reason":"why","trigger":"Captain reply"}}`
+				waiting := `{"stage":"development","status":"waiting_for_input","target":"checked_in","publication_mode":"ready","final_output":null,"stopping":null,"pending_output":null,"wait":{"reason":"why","trigger":"Captain reply"}}`
 				if err := tx.UpdateExecution("up-execution", 1, waiting, testdb.QueryTime, nil, nil, 0); err != nil {
 					return err
 				}
 				counts, err := tx.OperatorOpenCounts()
 				if err != nil {
 					return err
+				}
+				stopping := strings.Replace(waiting, `"stopping":null`, `"stopping":"cancelled"`, 1)
+				if err := tx.UpdateExecution("up-execution", 2, stopping, testdb.QueryTime, nil, nil, 0); err != nil {
+					return err
+				}
+				stopped, err := tx.OperatorOpenCounts()
+				if err != nil {
+					return err
+				}
+				isStopping := func(count storage.OperatorOpenCount) bool { return count.Stopping }
+				if slices.ContainsFunc(counts, isStopping) || !slices.ContainsFunc(stopped, isStopping) {
+					t.Fatal("open counts lost which work is stopping", counts, stopped)
 				}
 				triggers := map[string]string{}
 				for _, count := range counts {

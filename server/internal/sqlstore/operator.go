@@ -336,8 +336,9 @@ func (tx *Tx) OperatorChangeToken() (string, error) {
 
 func (tx *Tx) OperatorOpenCounts() ([]storage.OperatorOpenCount, error) {
 	rows, err := tx.conn.QueryContext(tx.ctx, `SELECT status,dependency_wait_json IS NOT NULL,`+operatorFinalizationStalled+`,
+		`+tx.json("state_json", "stopping")+` IS NOT NULL OR `+tx.json("state_json", "pending_output")+` IS NOT NULL,
 		coalesce(CASE WHEN status=`+tx.text("waiting_for_input")+` THEN `+tx.json("state_json", "wait", "trigger")+` END,`+tx.text("")+`),count(*)
-		FROM executions AS execution WHERE status NOT IN `+tx.terminalStatuses()+` GROUP BY 1,2,3,4`)
+		FROM executions AS execution WHERE status NOT IN `+tx.terminalStatuses()+` GROUP BY 1,2,3,4,5`)
 	if err != nil {
 		return nil, err
 	}
@@ -345,7 +346,7 @@ func (tx *Tx) OperatorOpenCounts() ([]storage.OperatorOpenCount, error) {
 	result := []storage.OperatorOpenCount{}
 	for rows.Next() {
 		var row storage.OperatorOpenCount
-		if err := rows.Scan(&row.Status, &row.Blocked, &row.FinalizationStalled, &row.WaitTrigger, &row.Count); err != nil {
+		if err := rows.Scan(&row.Status, &row.Blocked, &row.FinalizationStalled, &row.Stopping, &row.WaitTrigger, &row.Count); err != nil {
 			return nil, err
 		}
 		result = append(result, row)
