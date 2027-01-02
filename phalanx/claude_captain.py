@@ -34,6 +34,7 @@ APP_BACKGROUND = ("Phalanx is a work queue. This session succeeds the Phalanx Ca
                   "the file named in the task holds its full instructions.")
 HEADLESS = {"-p", "--print", "--bg", "--background"}
 APP_RECOVERY_FLAG = "captain_app_recovery"
+APP_RECOVERY_REFUSED = "Claude Desktop could not deliver the recovery turn."
 
 
 def _shift_command(config, source, target):
@@ -281,7 +282,7 @@ def _came_back(row, record):
             or datetime.fromisoformat(row["heartbeat_at"]) > datetime.fromisoformat(record["requested_at"]))
 
 
-def _keep_app(api, record_path, record, registered, rows, charter_revision):
+def _keep_app(api, config, record_path, record, registered, rows, charter_revision, app_refused):
     """Observe the app Captain. Only the app or its owner can send a turn to it."""
     recorded_id = record and record["session_id"]
     local = [(session_id, row, session) for session_id, row in registered.items()
@@ -295,13 +296,13 @@ def _keep_app(api, record_path, record, registered, rows, charter_revision):
         return {"status": "pending", "next": "Verify the existing app sessions before recovering a Captain."}
 
     local_ids = {row["id"] for _, row, _ in local}
-    notices = {flag["captain_id"] for flag in api("/v1/flags")["flags"]
+    notices = {flag["captain_id"]: flag["reason"] for flag in api("/v1/flags")["flags"]
                if flag["kind"] == APP_RECOVERY_FLAG and flag["captain_id"] in local_ids} if local_ids else set()
     for _, row, _ in local:
         if row["id"] in notices and (row["live"] or row["state"] == "ended" or row["successors"]
                                      or _stopped(row, charter_revision)):
             api("/v1/flags/clear", {"kind": APP_RECOVERY_FLAG, "captain_id": row["id"]}, method="POST")
-            notices.remove(row["id"])
+            del notices[row["id"]]
     if not candidates:
         return {"status": "nothing_to_keep", "next": "No existing app Captain on this host to recover."}
 
@@ -317,28 +318,53 @@ def _keep_app(api, record_path, record, registered, rows, charter_revision):
     last_event = session and session["last_event_at"]
     if row["live"] or (last_event and _seconds_since(last_event) < HANDOFF_SECONDS):
         return found
+    if app_refused is not None and tuple(app_refused) != (captain_id, row["heartbeat_at"]):
+        return found
+
+    binding = config.get("claude_code_app_captain") or {}
+    if not isinstance(binding, dict):
+        raise ShiftError("Shift config claude_code_app_captain must be an object")
+    app_session = binding.get("app_session") if binding.get("session_id") == session_id else None
+    app_link = binding.get("app_link") if app_session else None
+    if any(value is not None and not isinstance(value, str) for value in (app_session, app_link)):
+        raise ShiftError("The Claude Captain app session and link must be text")
+    link = claude_code.app_link(app_session, app_link)
+    if app_session:
+        found["app_session"] = app_session
+        if link:
+            found["app_link"] = link
 
     message = (f"Check `phx shift status --captain {captain_id}` using this session's shift config. "
                "If the API is unavailable, the shift has ended, an owner stop applies, a successor exists, "
                "or you're waiting for approval or already working, stop this recovery turn. Otherwise keep "
                "this Captain registration and its writer bindings. Check CronList, restore the recurring "
                "wake only if missing, and run the wake now. If ending, finish the existing handoff.")
-    if client == "running" or (client == "unknown" and last_event):
+    if (app_session and app_refused is None and captain_id not in notices
+            and (client == "running" or (client == "unknown" and last_event))):
         return {**found, "wake_candidate": {"heartbeat_at": row["heartbeat_at"], "message": message}}
-    if client != "stopped":
-        return {**found, "next": "The app client's status is unknown. Check the exact session in Claude Desktop."}
+    if client != "stopped" and (not app_session or app_refused is None and captain_id not in notices):
+        return {**found, "next": "Check the exact session and its app binding in Claude Desktop."}
 
-    if captain_id not in notices:
+    notice = notices.get(captain_id)
+    if notice is None or (app_refused and notice != APP_RECOVERY_REFUSED):
+        target = f"session UUID {session_id}, shown in /status"
+        if app_session:
+            target = f"{app_session}, session UUID {session_id}"
+        if link:
+            target += f", {link}"
         api("/v1/flags", {"kind": APP_RECOVERY_FLAG, "captain_id": captain_id, "notify_owner": True,
-                         "reason": "The Claude Desktop Captain client stopped and missed its wake.",
-                         "recovery": f"Open the existing Code session in Claude Desktop (session UUID {session_id}, "
-                                     f"shown in /status). Send: {message}"}, method="PUT")
-    return {**found, "status": "owner_action",
-            "reopen_candidate": {"heartbeat_at": row["heartbeat_at"], "message": message}}
+                         "reason": (APP_RECOVERY_REFUSED if app_refused
+                                    else "The Claude Desktop Captain client stopped and missed its wake."),
+                         "recovery": f"Open the existing Code session in Claude Desktop ({target}). Send: {message}"},
+            method="PUT")
+    if client == "stopped" and app_session and not app_refused and notice != APP_RECOVERY_REFUSED:
+        return {**found, "status": "owner_action",
+                "reopen_candidate": {"heartbeat_at": row["heartbeat_at"], "message": message}}
+    return {**found, "status": "owner_action"}
 
 
 def open_captain(api, config, config_path, command, *, cwd=None, resume=False, restart=False, keeper=False,
-                 handoff=None, refused=None, charter_revision=None):
+                 handoff=None, refused=None, charter_revision=None, app_refused=None):
     """Start, find, resume, succeed or keep this host's Claude Code Captain.
 
     Other runtimes' Captains are never changed. A keeper opens a terminal only on proof of session loss.
@@ -346,10 +372,11 @@ def open_captain(api, config, config_path, command, *, cwd=None, resume=False, r
     config_path = Path(config_path).resolve()
     with wait_file_lock(config_path.with_name(f".{config_path.name}.claude-captain.lock"), error=ShiftError):
         return _open_captain(api, config, config_path, command, cwd, resume, restart, keeper, handoff, refused,
-                             charter_revision)
+                             charter_revision, app_refused)
 
 
-def _open_captain(api, config, config_path, command, cwd, resume, restart, keeper, handoff, refused, charter_revision):
+def _open_captain(api, config, config_path, command, cwd, resume, restart, keeper, handoff, refused, charter_revision,
+                  app_refused):
     mode = config.get("claude_code_launch", "terminal")
     in_app = mode == "app" or mode == "app-or-terminal" and not (keeper or refused)
     if keeper and not in_app and not config.get("claude_code_terminal"):
@@ -359,7 +386,7 @@ def _open_captain(api, config, config_path, command, cwd, resume, restart, keepe
     rows = api("/v1/captains?limit=100&view=summary")["captains"]
     registered = _registrations(rows)
     if keeper and in_app:
-        return _keep_app(api, record_path, record, registered, rows, charter_revision)
+        return _keep_app(api, config, record_path, record, registered, rows, charter_revision, app_refused)
 
     def stopped(captain_id):
         return _stopped(next((row for row in rows if row["id"] == captain_id), None), charter_revision)

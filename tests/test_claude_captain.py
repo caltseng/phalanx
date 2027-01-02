@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
 
-from phalanx import claude_captain, claude_code, shift
+from phalanx import claude_captain, claude_code, shift, shift_cli
 from phalanx.api_client import APIError
 from phalanx.charter import ShiftError, load_config
 
@@ -784,7 +784,11 @@ class AppKeeperTest(unittest.TestCase):
         self.home = Path(home.name)
         self.path = self.home / "captain.json"
         self.cwd = self.home
-        self.config = {"claude_code_launch": "app"}
+        self.config = {"runtime": "claude-code", "claude_code_launch": "app", "repositories": {}}
+        self.app_session = "local_aeeaada9-af8f-4999-98dc-51a02ea6d89b"
+        self.app_link = f"claude://claude.ai/code/{self.app_session}"
+        self.config["claude_code_app_captain"] = {"session_id": OTHER, "app_session": self.app_session,
+                                                 "app_link": self.app_link}
         self.charter = {"revision": "current"}
         self.rows, self.flags, self.sessions = [], {}, {}
         self.client_status = ("unknown", None)
@@ -845,6 +849,7 @@ class AppKeeperTest(unittest.TestCase):
         notice, = writes
         self.assertTrue(notice["notify_owner"])
         self.assertIn(session_id, notice["recovery"])
+        self.assertIn(self.app_link, notice["recovery"])
         self.assertIn(captain["id"], notice["recovery"])
         self.assertIn("CronList", notice["recovery"])
         self.assertIn("writer bindings", notice["recovery"])
@@ -882,9 +887,47 @@ class AppKeeperTest(unittest.TestCase):
             with self.later():
                 result = self.keep()
         self.assertEqual((result["captain_id"], result["session_id"]), (captain["id"], OTHER))
+        self.assertEqual(result["app_session"], self.app_session)
         self.assertIn("already working", result["wake_candidate"]["message"])
         self.assertFalse(any(flag["notify_owner"] for flag in self.api("/v1/flags")["flags"]))
         self.popen.assert_not_called()
+
+    def test_app_refusal_is_fenced_and_posts_a_single_notice(self):
+        _, captain = self.started_captain()
+        with self.later(), mock.patch.object(self, "api", wraps=self.app_status(stale=True)) as api:
+            self.assertNotIn("reopen_candidate", self.keep(app_refused=[captain["id"], "old-wake"]))
+            self.assertFalse(self.flags)
+            heartbeat = captain["heartbeat_at"]
+            self.assertEqual(self.keep(app_refused=[captain["id"], heartbeat])["status"], "owner_action")
+            self.assertEqual(self.keep(app_refused=[captain["id"], heartbeat])["status"], "owner_action")
+            self.assertNotIn("wake_candidate", self.keep())
+        writes = [call for call in api.call_args_list if call.kwargs.get("method") == "PUT"]
+        self.assertEqual(len(writes), 1)
+        self.assertIn(self.app_session, self.flags[captain["id"]]["recovery"])
+        self.popen.assert_not_called()
+
+    def test_app_keeper_reports_refusal_through_cli_without_github_readiness(self):
+        _, captain = self.started_captain()
+        parser = shift_cli.ArgumentParser()
+        shift_cli.configure_shift_parser(parser)
+        args = parser.parse_args(["--config", str(self.path), "claude-captain", "--keeper",
+                                  "--app-recovery-refused", captain["id"], captain["heartbeat_at"]])
+        with self.later(), mock.patch.object(self, "api", self.app_status(stale=True)), \
+                mock.patch.object(shift_cli.claude_readiness, "readiness",
+                                  return_value={"blocker": "gh signed out"}):
+            result = shift_cli._claude_captain_command(self.api, self.config, args, {}, self.charter)
+        self.assertEqual(result["captain"]["status"], "owner_action")
+        self.popen.assert_not_called()
+
+    def test_app_keeper_never_offers_recovery_for_a_different_app_binding(self):
+        _, captain = self.started_captain()
+        self.config["claude_code_app_captain"]["session_id"] = "aeeaada9-af8f-4999-98dc-51a02ea6d89b"
+        with self.later(), mock.patch.object(self, "api", self.app_status(stale=True)):
+            self.assertNotIn("wake_candidate", self.keep())
+            self.assertNotIn("app_session", self.keep())
+            self.crash()
+            self.assertNotIn("reopen_candidate", self.keep())
+        self.assertNotIn(self.app_session, self.flags[captain["id"]]["recovery"])
 
     def test_app_keeper_leaves_stop_outage_and_pending_launch_alone(self):
         _, captain = self.started_captain()
