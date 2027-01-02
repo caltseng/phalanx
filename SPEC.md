@@ -315,7 +315,7 @@ when the server updates that binding or registers a replacement writer.
   before reactive blocker coordination; see the canonical Captain prompt for recovery and authority.
   `shift launch --fill` reserves up to that deficit through existing fenced per-item admission,
   returning each kickoff/session name. The runtime creates/confirms the native sessions.
-  Scribe immediately flags eligible queued work with idle Building and Total capacity;
+  `shift wake` immediately reports eligible queued work with idle Building and Total capacity;
   paused, held, dependency-blocked and scope/readiness-blocked work is not eligible.
   Pickup candidates rank eligible work by urgent/normal/low intake priority, preserving
   execution creation order and stable execution ID within each priority.

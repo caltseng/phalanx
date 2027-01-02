@@ -118,6 +118,36 @@ func TestSharedQueriesPreserveStorageContract(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
+			rollback := errors.New("leave the fixture unchanged")
+			if err := store.Write(ctx, func(tx storage.Tx) error {
+				waiting := `{"stage":"development","status":"waiting_for_input","target":"checked_in","publication_mode":"ready","final_output":null,"wait":{"reason":"why","trigger":"Captain reply"}}`
+				if err := tx.UpdateExecution("up-execution", 1, waiting, testdb.QueryTime, nil, nil, 0); err != nil {
+					return err
+				}
+				counts, err := tx.OperatorOpenCounts()
+				if err != nil {
+					return err
+				}
+				triggers := map[string]string{}
+				for _, count := range counts {
+					triggers[count.Status] = count.WaitTrigger
+				}
+				if trigger, found := triggers["queued"]; len(counts) != 2 || !found || trigger != "" || triggers["waiting_for_input"] != "Captain reply" {
+					t.Fatal("open counts lost who answers a question", counts)
+				}
+				if overdue, err := tx.ActiveOverdue("2099-01-01T00:00:00.000000+00:00", ""); err != nil || len(overdue) != 1 || overdue[0].Held {
+					t.Fatal("overdue projection changed", overdue, err)
+				}
+				if reviewed, err := tx.MergeFlagReviewed("execution", "merge_outside_check_in_target"); err != nil || reviewed {
+					t.Fatal("unreviewed merge flag reads as reviewed", reviewed, err)
+				}
+				if holds, err := tx.ActiveCaptainHolds(); err != nil || len(holds) != 1 {
+					t.Fatal("Captain holds changed", holds, err)
+				}
+				return rollback
+			}); !errors.Is(err, rollback) {
+				t.Fatal(err)
+			}
 			if err := store.Write(ctx, func(tx storage.Tx) error {
 				pr := "https://github.com/example/repo/pull/1"
 				stamp := "2026-12-02T00:00:01.000000+00:00"

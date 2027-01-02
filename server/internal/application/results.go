@@ -282,7 +282,7 @@ func (a *App) result(tx storage.Tx, itemID, executionID, writerID string, reques
 			if request.RetryAfterSeconds != nil {
 				attempts = "technical failures"
 			}
-			wait, err = newWait("Five "+attempts+" require a recovery decision.\n\n"+*request.FailureReason, "owner intervention")
+			wait, err = newWait("Five "+attempts+" require a recovery decision.\n\n"+*request.FailureReason, captainReply)
 			if err != nil {
 				return storage.Execution{}, err
 			}

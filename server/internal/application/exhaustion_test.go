@@ -193,3 +193,27 @@ func TestGenericFailuresAreNotClassifiedAsExhaustion(t *testing.T) {
 		t.Fatal("a generic failure paused a provider or skipped its retry count", pauses, retries, err)
 	}
 }
+
+func TestExhaustedRetriesWaitOnACaptainNotTheOwner(t *testing.T) {
+	ctx := context.Background()
+	app, db := writerStore(t, 2, 1)
+	first, err := app.RegisterWriter(ctx, "up", "execution", contract.WriterRegistration{ExpectedVersion: "1",
+		CaptainID: "captain", Runtime: "codex", Nonce: "fifth-failure-0001", TokenDigest: contract.Digest("fifth")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, writerID, attempt := decodeBinding(t, first)
+	if _, err := db.Exec("UPDATE executions SET retry_count=4 WHERE id='execution'"); err != nil {
+		t.Fatal(err)
+	}
+	reason := "package registry timed out"
+	if _, err := app.WriterResult(ctx, "up", "execution", writerID, contract.WriterResult{ExpectedVersion: "2",
+		AttemptID: attempt, Stage: "development", Outcome: "failed", FailureReason: &reason}, nil); err != nil {
+		t.Fatal(err)
+	}
+	var status, trigger string
+	if err := db.QueryRow("SELECT status,json_extract(state_json,'$.wait.trigger') FROM executions WHERE id='execution'").
+		Scan(&status, &trigger); err != nil || status != "waiting_for_input" || trigger != captainReply {
+		t.Fatal("a fifth technical failure asks the owner instead of a Captain", status, trigger, err)
+	}
+}

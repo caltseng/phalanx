@@ -425,7 +425,8 @@ coverage here uses synthetic sessions. [Desktop session reopening](https://code.
 If the OS keeper confirms the exact client process stopped, or the local task reports a refusal
 for the current stale heartbeat, the keeper adds one
 **Captain app recovery** notice in Scribe, with the session UUID and the message to send after
-reopening that Code session. If a reconciler notification command is configured, it also
+reopening that Code session, under **No Captain is running** whenever work or a problem is
+waiting. If a reconciler notification command is configured, it also
 receives the notice. A later pass clears the notice once the Captain is live, ended, stopped
 under the charter, or has a successor. The keeper leaves an API outage, a pending launch,
 and a session with recent activity alone. If the process is unknown, the local task can only

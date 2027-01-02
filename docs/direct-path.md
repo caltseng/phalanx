@@ -454,4 +454,4 @@ Forwarding is composed into `shift prompt captain`, `shift prompt keeper` and ge
 handoffs. Existing chats don't receive prompt changes automatically; refresh them under the
 [policy adoption boundary](deployment.md#standing-authority-for-compatible-upgrades).
 
-Watch the run on the [operator board](work-items.md#operator-work-board), which shows each item's writer, the live Captains and the flags. `GET /v1/captains` and `GET /v1/flags` return the same data.
+Watch the run on the [operator board](work-items.md#operator-work-board), which shows what needs you, each item's writer and the live Captains. `GET /v1/captains` and `GET /v1/flags` return Captains and flags.
