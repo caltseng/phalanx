@@ -51,6 +51,8 @@ POST /v1/captains/{captainID}/remove
 POST /v1/handoffs
 PUT /v1/issue-scout/settings
 PUT /v1/dispatch/settings
+POST /v1/merge-authorizations
+POST /v1/merge-authorizations/withdraw
 POST /v1/repositories
 POST /v1/issue-scout/issues/{repositoryID}/{number}/decision
 GET /v1/items/{itemID}/title
@@ -68,6 +70,7 @@ POST /v1/items/{itemID}/executions/{executionID}/github-observation
 POST /v1/items/{itemID}/executions/{executionID}/quarantine-soak
 POST /v1/items/{itemID}/executions/{executionID}/issue-closure
 POST /v1/items/{itemID}/executions/{executionID}/local-checks
+POST /v1/items/{itemID}/executions/{executionID}/host-merge
 POST /v1/reconcilers/{runnerID}/heartbeat`, "runner", "Runner token required"},
 	{`
 POST /v1/writer/attempt
@@ -76,6 +79,7 @@ POST /v1/writer/progress
 POST /v1/writer/capacity
 POST /v1/writer/review
 POST /v1/writer/pre-merge
+POST /v1/writer/merge-request
 POST /v1/writer/usage
 POST /v1/items/{itemID}/executions/{executionID}/result
 POST /v1/items/{itemID}/executions/{executionID}/stop-confirmed`, "writer", "Writer token required"},
@@ -84,6 +88,7 @@ POST /v1/issue-scout/claim
 PUT /v1/flags
 POST /v1/flags/clear
 GET /v1/muster/status
+GET /v1/merge-authorizations
 POST /v1/captains
 GET /v1/session-archives
 PUT /v1/session-archives

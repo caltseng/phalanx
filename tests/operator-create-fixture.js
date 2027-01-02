@@ -90,6 +90,8 @@
     const posts = [];
     const settingsWrites = [];
     const scoutWrites = [];
+    const mergeWrites = [];
+    let authorizations = [];
     let rejectScoutSave = true;
     let scoutSettings = { revision: 3, enabled: true, cadence_minutes: 60,
       author_login: "configured-owner", author_id: 42, repositories: ["second-repo", "example"],
@@ -170,12 +172,33 @@
       if (path === "/v1/operator/overview") return json({
         sections: { needs_you: 0, running: 0, queued: rows.length, blocked: 0, waiting_on_checks: 0 }
       });
+      if (path.startsWith("/v1/operator/execution-pages?")) return json({}, 404);
       if (path.startsWith("/v1/operator/executions?")) {
         if (ownerMode && !options.headers.Authorization) return json({ detail: "Bearer token required" }, 401);
         const limit = Number(new URL(path, location.origin).searchParams.get("limit"));
         return json({ items: path.includes("kind=open") ? rows.slice(0, limit) : [], next_cursor: null });
       }
-      if (path === "/v1/flags") return json({ flags: [] });
+      if (path.startsWith("/v1/merge-authorizations")) {
+        assert(options.headers.Authorization === "Bearer " + "o".repeat(32), "Only an owner token reaches host merges");
+        if (!options.method) return json({ authorizations, requests: [] });
+        const body = JSON.parse(options.body);
+        mergeWrites.push([path, body]);
+        if (body.repository_id === "absent") return json({ detail: "Repository not registered" }, 404);
+        if (path.endsWith("/withdraw")) {
+          authorizations = authorizations.map(row => row.id === body.id ? { ...row, withdrawn_at: now } : row);
+        } else {
+          const [[name, subject]] = Object.entries(body);
+          authorizations = [...authorizations, { id: "grant-" + authorizations.length, granted_by: "owner",
+            granted_at: now, withdrawn_at: null, subject,
+            scope: { item_id: "pull_request", repository_id: "repository", runtime: "runtime" }[name] }];
+        }
+        return json(authorizations.at(-1));
+      }
+      if (path === "/v1/flags") return json({ flags: authorizations.some(row => !row.withdrawn_at) ? [] : [{
+        kind: "host_merge_authorization", source: "server", item_id: rows[0].item_id, execution_id: rows[0].id,
+        reason: "Your permission is needed to merge <img src=x>", recovery: "Run `phx merge allow --item example`",
+        first_seen: now, notify_owner: true
+      }] });
       if (path.startsWith("/v1/captains?")) return json({ captains });
       if (path === "/v1/handoffs") {
         handoffs.push(options);
@@ -498,7 +521,47 @@
     doc.querySelector("#operator-scout-refresh").click();
     await until(() => scoutStatus.textContent.includes("Configure the scout author"));
     assert(scoutCadence.disabled, "Unconfigured scout cannot invent identity or scope");
+    const needs = () => doc.querySelector(".sec-needs");
+    assert(needs().querySelector(".owner-action").textContent === "Allow host merge" &&
+      needs().querySelector(".block p").textContent === "Your permission is needed to merge <img src=x>",
+      "Needs you explains the one host merge action as text");
+    const allow = () => [...needs().querySelectorAll("button")].find(node => node.textContent.startsWith("Allow host merge"));
+    const merges = doc.querySelector("#operator-merges");
+    if (!ownerMode) {
+      assert(!allow() && needs().textContent.includes("phx merge allow") && merges.hidden,
+        "A board without an owner sign-in shows the command and offers no grant");
+    } else {
+      const grants = doc.querySelector("#operator-merge-list");
+      const mergeStatus = doc.querySelector("#operator-merge-status");
+      await until(() => grants.textContent.includes("Nothing is allowed"));
+      allow().click();
+      await until(() => !allow());
+      assert(JSON.stringify(mergeWrites) === JSON.stringify([["/v1/merge-authorizations", { item_id: rows[0].item_id }]]),
+        "Allowing sends only this item's PR, once");
+      const scope = doc.querySelector("#operator-merge-scope");
+      const subject = doc.querySelector("#operator-merge-subject");
+      const mergeForm = doc.querySelector("#operator-merge-form");
+      subject.value = "absent";
+      mergeForm.requestSubmit();
+      await until(() => mergeStatus.textContent.includes("Repository not registered"));
+      assert(subject.value === "absent", "A refused standing choice keeps the input");
+      scope.value = "runtime";
+      subject.value = "codex";
+      mergeForm.requestSubmit();
+      await until(() => grants.textContent.includes("Runtime codex"));
+      assert(grants.children.length === 2 && grants.textContent.includes("allowed by owner"),
+        "Every active permission is listed with who allowed it");
+      grants.querySelector('button[aria-label="Withdraw Runtime codex"]').click();
+      await until(() => grants.children.length === 1);
+      assert(mergeWrites.at(-1)[1].id === "grant-1", "Withdrawal names the exact permission");
+      grants.querySelector("button").click();
+      await until(() => grants.textContent.includes("Nothing is allowed"));
+      doc.querySelector('[data-action="refresh"]').click();
+      await until(() => allow() && !allow().disabled);
+    }
     if (ownerMode) {
+      // The board closed settings when the merge button outside it was clicked; only an open panel loads.
+      settings.open = true;
       doc.querySelector("#operator-board").append(settings);
       doc.querySelector("#operator-disconnect").click();
       assert(settings.parentElement.id === "operator-session" && settings.hidden,

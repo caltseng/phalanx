@@ -351,7 +351,8 @@ source.read('/v1/owner/status', undefined).then(first => source.read('/v1/flags'
 globalThis.window = globalThis; globalThis.document = {};
 require('vm').runInThisContext(require('fs').readFileSync(process.argv[1], 'utf8'));
 const names = ['overview', 'list', 'detail', 'report', 'flags', 'captains', 'boardAccess', 'scoutSettings',
-  'create', 'repositories', 'capacity', 'saveCapacity', 'saveScoutSettings', 'decideScout'];
+  'create', 'repositories', 'capacity', 'saveCapacity', 'saveScoutSettings', 'decideScout',
+  'mergeAuthorizations', 'authorizeMerge', 'withdrawMerge'];
 const source = Object.fromEntries(names.map(name => [name, () => name]));
 const viewer = window.PhalanxOperatorHelpers.readOnly(source);
 console.log(JSON.stringify({ same: viewer === source, readOnly: viewer.readOnly,

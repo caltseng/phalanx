@@ -8,7 +8,7 @@ import os
 from pathlib import Path
 import re
 
-from . import claude_captain, claude_code, claude_readiness, codex_threads, publication, quota as quota_source, shift
+from . import claude_captain, claude_code, claude_readiness, codex_threads, host_merge, publication, quota as quota_source, shift
 from .api_client import APIClient, quote_segment as _q
 from .api_client import repository_remotes
 from .charter import ShiftError, delegated_intake, load_charter, load_config
@@ -254,6 +254,10 @@ def configure_shift_parser(shift):
                                  help="publish a sandboxed writer's pending request with this host's GitHub access")
     publish.add_argument("--captain", required=True)
     publish.add_argument("--item", required=True)
+    merge = actions.add_parser("merge", parents=[shared],
+                               help="merge a sandboxed writer's requested PR head, once the owner allowed it")
+    merge.add_argument("--captain", required=True)
+    merge.add_argument("--item", required=True)
     codex = actions.add_parser("codex-thread", parents=[shared],
                                help="open or recover a launch's Codex thread at its worktree and confirm the writer")
     codex.add_argument("--captain", required=True)
@@ -822,6 +826,7 @@ def run_shift(args):
             "claude-writer": lambda: _claude_writer_command(api, config, args),
             "withdraw": lambda: _withdraw_command(api, args),
             "publish": lambda: publication.publish(api, config, args.captain, args.item),
+            "merge": lambda: host_merge.merge(api, config, args.captain, args.item),
         }
         result = handlers[args.shift_command]()
         # Kickoffs embed work_command, so flag a partial client adoption before writers launch.

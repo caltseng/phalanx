@@ -31,6 +31,11 @@ func importSource(t *testing.T) (string, *sql.DB) {
 		"INSERT INTO provider_quotas VALUES('codex','funded','captain','" + testdb.QueryTime + "','" + testdb.QueryTime +
 			`','{"status":"observed"}','Quota low')`,
 		"INSERT INTO quota_settings VALUES(1,10)",
+		"INSERT INTO merge_authorizations (id,scope,subject,granted_by,granted_at) VALUES('grant','runtime','codex','owner','" +
+			testdb.QueryTime + "')",
+		"INSERT INTO merge_requests (id,execution_id,pr_url,head,status,authorization_id,requested_at,updated_at) " +
+			"SELECT 'merge',id,'https://github.com/example/repo/pull/1','head','started','grant','" + testdb.QueryTime + "','" +
+			testdb.QueryTime + "' FROM executions LIMIT 1",
 	} {
 		if _, err := db.Exec(statement); err != nil {
 			t.Fatal(err)
@@ -216,7 +221,7 @@ func TestSourceInventoryPreservesOrderAndFindsNewTables(t *testing.T) {
 	for _, table := range tables {
 		names = append(names, table.name)
 	}
-	if want := append(slices.Clone(historicalTableOrder), "a_future", "issue_scout_cursors"); !slices.Equal(names, want) {
+	if want := append(slices.Clone(historicalTableOrder), "a_future", "issue_scout_cursors", "merge_authorizations", "merge_requests"); !slices.Equal(names, want) {
 		t.Fatalf("source tables = %v, want %v", names, want)
 	}
 }

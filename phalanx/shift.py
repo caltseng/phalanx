@@ -18,7 +18,7 @@ import socket
 import stat
 from string import Template
 
-from . import publication
+from . import host_merge, publication
 from .api_client import APIError, quote_segment as _q
 from .api_client import ExecutionPaginationError, RepeatedExecutionCursor, iter_executions, repository_remotes
 from .charter import ShiftError, WRITER_STALL_DEFAULT_SECONDS
@@ -952,6 +952,11 @@ def wake(api, charter, captain_id, *, config):
         return result
     result["required_publication_actions"] = publication.required_actions(
         config, observed["items"], captain_id, remotes)
+    try:
+        result["required_merge_actions"] = host_merge.required_actions(api, config, captain_id)
+    except APIError as error:
+        # A server without this route must not stop the rest of the wake.
+        result["required_merge_actions"], result["merge_requests_error"] = [], str(error)
     previously_eligible = observe_launch_eligibility(
         config["worktrees"], captain_id, current.get("wake_at"), captain.get("wake_at"),
         capacity_eligible(observed), now)

@@ -102,6 +102,29 @@ func (a *App) WriterReview(ctx context.Context, writerID string, request contrac
 	return result, err
 }
 
+// preMergeGate returns a *Conflict unless this writer's delivery may merge exactly this head now.
+func preMergeGate(tx storage.Tx, writer storage.WriterRecord, row storage.Execution, state State, head string, auto bool) error {
+	if state.Target != MergedTarget || state.PublicationMode != ReadyMode || state.Status != WaitingForExternal ||
+		state.ExternalHold != nil || writer.Building || writer.BuildingRequestedAt != nil {
+		return &Conflict{"Only a checked_in, ready delivery without a hold or outstanding rework can proceed to merge"}
+	}
+	if err := matchDeliveryHead(tx, row.ID, state.Candidate, head); err != nil {
+		return err
+	}
+	required, err := tx.IndependentReviewRequired(row.ID)
+	if err != nil || !required {
+		return err
+	}
+	if auto {
+		return &Conflict{"Independent review requires a direct merge pinned to its approved head, not auto-merge"}
+	}
+	approved, err := tx.IndependentReviewApproved(row.ID, *state.PrimaryPR, head, nil)
+	if err == nil && !approved {
+		err = &Conflict{"No recorded independent APPROVE verdict for exact head " + head}
+	}
+	return err
+}
+
 func (a *App) WriterPreMerge(ctx context.Context, writerID string, request contract.WriterPreMerge) (any, error) {
 	var refusal error
 	err := a.Store.Write(ctx, func(tx storage.Tx) error {
@@ -116,34 +139,13 @@ func (a *App) WriterPreMerge(ctx context.Context, writerID string, request contr
 				return err
 			}
 		}
-		if state.Target != MergedTarget || state.PublicationMode != ReadyMode || state.Status != WaitingForExternal ||
-			state.ExternalHold != nil || writer.Building || writer.BuildingRequestedAt != nil {
-			refusal = &Conflict{"Only a checked_in, ready delivery without a hold or outstanding rework can proceed to merge"}
+		// A refusal still commits the review requirement recorded above.
+		err = preMergeGate(tx, writer, row, state, request.Head, request.Auto)
+		if _, ok := err.(*Conflict); ok {
+			refusal = err
 			return nil
 		}
-		if err := matchDeliveryHead(tx, row.ID, state.Candidate, request.Head); err != nil {
-			if _, ok := err.(*Conflict); ok {
-				refusal = err
-				return nil
-			}
-			return err
-		}
-		required, err := tx.IndependentReviewRequired(row.ID)
-		if err != nil || !required {
-			return err
-		}
-		if request.Auto {
-			refusal = &Conflict{"Independent review requires a direct merge pinned to its approved head, not auto-merge"}
-			return nil
-		}
-		approved, err := tx.IndependentReviewApproved(row.ID, *state.PrimaryPR, request.Head, nil)
-		if err != nil {
-			return err
-		}
-		if !approved {
-			refusal = &Conflict{"No recorded independent APPROVE verdict for exact head " + request.Head}
-		}
-		return nil
+		return err
 	})
 	if err != nil {
 		return nil, err
