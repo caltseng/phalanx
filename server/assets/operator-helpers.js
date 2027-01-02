@@ -70,6 +70,11 @@
 
   function relativeAge(delta, style = "scheduled") {
     if (style === "compact") return duration(-delta) + " ago";
+    if (style === "short") {
+      const age = Math.max(0, -delta);
+      return age < MINUTE ? "<1m" : age < HOUR ? Math.floor(age / MINUTE) + "m"
+        : age < 2 * DAY ? Math.floor(age / HOUR) + "h" : Math.floor(age / DAY) + "d";
+    }
     const elapsed = style === "elapsed";
     const distance = elapsed ? -delta : Math.abs(delta);
     const [unit, divisor] = distance < MINUTE ? ["second", SECOND] : distance < HOUR ? ["minute", MINUTE]
@@ -120,7 +125,8 @@
   // A Google viewer session may only read the board: drop every write and owner-only read
   // from the board source so the shell and board hide their controls.
   function readOnly(source) {
-    for (const name of ["create", "repositories", "capacity", "saveCapacity", "saveScoutSettings", "decideScout", "retryFinalization"]) {
+    for (const name of ["create", "repositories", "capacity", "saveCapacity", "saveScoutSettings", "decideScout", "retryFinalization",
+      "handoff"]) {
       delete source[name];
     }
     source.readOnly = true;

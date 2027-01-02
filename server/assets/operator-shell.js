@@ -27,7 +27,7 @@
     const revisionChanged = window.PhalanxOperatorHttp.updateWatcher?.(loadedRevision, {
       canReload: () => current === source && (!token || remembered.load() === token) &&
         !document.querySelector("dialog[open], #operator-settings[open], #operator-settings-refresh:disabled, #operator-scout-refresh:disabled") &&
-        !source.hasCreateDraft?.() &&
+        !source.hasCreateDraft?.() && !source.hasPendingHandoff?.() &&
         !Array.from(document.querySelectorAll('textarea, input:not([type="hidden"]), #operator-scout-cadence'))
           .some(input => input.tagName === "SELECT"
             ? Array.from(input.options).some(option => option.defaultSelected && !option.selected)
@@ -174,7 +174,8 @@
           sessionLink: row.writer.session_link,
           lastProgressAt: row.writer.last_progress_at,
           progressNote: row.writer.progress_note
-        } : null
+        } : null,
+        handoff: row.handoff ? { captainId: row.handoff.destination_captain_id, at: row.handoff.handed_off_at } : null
       };
     }
 
@@ -195,7 +196,8 @@
       return {
         kind: row.kind, itemId: row.item_id, executionId: row.execution_id, captainId: row.captain_id,
         reason: row.reason, recovery: row.recovery, firstSeen: row.first_seen,
-        notifyOwner: row.notify_owner === true, source: row.source
+        notifyOwner: row.notify_owner === true, source: row.source,
+        sessionId: row.session_id, retained: row.retained === true
       };
     }
 
@@ -252,6 +254,31 @@
         });
         if (!response.ok) throw new Error("Decision rejected (HTTP " + response.status + "). Refresh before retrying.");
         return response.json();
+      },
+      async handoffItems(signal) {
+        const rows = [];
+        let cursor = null;
+        do {
+          const params = query(100, cursor);
+          params.set("kind", "open");
+          const page = await read(EXECUTIONS + "?" + params, signal);
+          rows.push(...pageRows(page.items, 100).map(item));
+          cursor = nextCursor(page.next_cursor);
+        } while (cursor);
+        return rows;
+      },
+      async handoff(payload, key) {
+        const response = await transport.write("/v1/handoffs", {
+          method: "POST", headers: { "Idempotency-Key": key }, body: payload
+        });
+        if (response.ok) return response.json();
+        const error = new Error("The server returned HTTP " + response.status + ".");
+        if ([400, 401, 403, 404, 409, 422].includes(response.status)) {
+          const { detail } = await response.json();
+          error.rejected = true;
+          error.message = Array.isArray(detail) ? detail.map(issue => issue.msg).join(" ") : String(detail);
+        }
+        throw error;
       },
       boardAccess: signal => read(EXECUTIONS + "?limit=1", signal),
       scoutSettings: signal => read("/v1/issue-scout", signal),
@@ -347,7 +374,10 @@
       },
       async flags({ signal }) {
         return projected("/v1/flags", signal, page => ({
-          flags: Array.isArray(page.flags) ? page.flags.map(flag) : [], nextCursor: null
+          flags: Array.isArray(page.flags) ? page.flags.map(flag) : [], nextCursor: null,
+          subjects: Object.fromEntries(Object.entries(page.subjects || {}).map(([id, subject]) => [id, {
+            title: subject.title, repo: subject.repository_id, prUrl: safeUrl(subject.pr_url, { httpsOnly: true })
+          }]))
         }));
       }
     };
@@ -381,6 +411,7 @@
   let current;
   let googleSession = false;
   let clearCreate;
+  let clearHandoff;
   let clearSettings;
   let reportRead;
 
@@ -691,6 +722,127 @@
     };
   }
 
+  // The owner hands one item, several items or a whole shift to another live Captain.
+  function handoff(source) {
+    const { short } = window.PhalanxOperatorFormat;
+    const modal = document.querySelector("#operator-handoff");
+    const form = document.querySelector("#operator-handoff-form");
+    const fields = document.querySelector("#operator-handoff-fields");
+    const submit = document.querySelector("#operator-handoff-submit");
+    const status = document.querySelector("#operator-handoff-status");
+    const items = document.querySelector("#handoff-items");
+    const { destination, shift, reason } = form.elements;
+    const listening = new AbortController();
+    const on = (node, type, run) => node.addEventListener(type, run, { signal: listening.signal });
+    let subject, pending, trigger, finished, generation = 0;
+
+    // An ended writer no longer says who runs an item that was handed on.
+    const coordinator = row => (row.writer && row.writer.state !== "ended" ? row.writer : row.handoff ?? row.writer)?.captainId;
+
+    async function open(button, chosen, done) {
+      const current = ++generation;
+      // An unknown outcome keeps its exact request, so reopening can only retry it.
+      if (!pending) subject = chosen;
+      trigger = button;
+      finished = done;
+      modal.showModal();
+      if (pending) return;
+      form.hidden = true;
+      status.textContent = "Loading Captains and open items...";
+      try {
+        const [{ captains }, rows] = await Promise.all([
+          source.captains({ signal: readSignal() }), source.handoffItems(readSignal())]);
+        if (generation !== current || !modal.open) return;
+        const from = subject.captain?.id ?? coordinator(subject.item);
+        const live = captains.filter(row => row.live && row.state === "active" && row.id !== from);
+        destination.replaceChildren(...live.map(row => h("option", { value: row.id,
+          text: [short(row.id), row.runtime || "unknown runtime", row.machineName].filter(Boolean).join(" · ") })));
+        const listed = subject.captain ? rows.filter(row => coordinator(row) === from)
+          : rows.sort((a, b) => Number(b.itemId === subject.item.itemId) - Number(a.itemId === subject.item.itemId));
+        items.replaceChildren(h("legend", { text: "Items" }), ...listed.map(row => {
+          const box = h("input", { type: "checkbox", name: "item", value: row.itemId });
+          box.checked = row.itemId === subject.item?.itemId;
+          return h("label", {}, box, " " + row.title);
+        }));
+        document.querySelector("#handoff-shift-label").hidden = !subject.captain;
+        shift.checked = Boolean(subject.captain);
+        items.disabled = shift.checked;
+        reason.value = "";
+        form.hidden = !live.length;
+        fields.disabled = submit.disabled = false;
+        submit.textContent = "Hand off";
+        status.textContent = live.length ? "" : "No other live Captain. Start one on any runtime, then try again.";
+        if (live.length) destination.focus({ preventScroll: true });
+      } catch (error) {
+        if (generation === current) status.textContent = "Could not load handoff options. " + error.message;
+      }
+    }
+
+    function report(receipt) {
+      const titles = new Map([...items.querySelectorAll("input")].map(box => [box.value, box.parentElement.textContent.trim()]));
+      status.replaceChildren(h("p", { text: "Handed " + receipt.items.length + " item(s) to Captain " +
+        short(receipt.destination_captain_id) + ". It picks them up on its next wake." }),
+      ...receipt.items.filter(row => row.limits.length).map(row => h("div", {},
+        h("strong", { text: titles.get(row.item_id) || row.item_id }),
+        h("ul", {}, row.limits.map(text => h("li", { text }))))));
+    }
+
+    on(form, "submit", async event => {
+      event.preventDefault();
+      if (submit.disabled) return;
+      if (!pending) {
+        const payload = { destination_captain_id: destination.value };
+        if (subject.captain && shift.checked) payload.source_captain_id = subject.captain.id;
+        else payload.item_ids = [...items.querySelectorAll("input:checked")].map(box => box.value);
+        if (payload.item_ids?.length === 0) {
+          status.textContent = "Choose at least one item.";
+          return;
+        }
+        if (reason.value.trim()) payload.reason = reason.value.trim();
+        pending = { payload: JSON.stringify(payload), key: crypto.randomUUID() };
+      }
+      fields.disabled = submit.disabled = true;
+      status.textContent = "Handing off...";
+      try {
+        const receipt = await source.handoff(pending.payload, pending.key);
+        if (listening.signal.aborted) return;
+        pending = null;
+        form.hidden = true;
+        report(receipt);
+        finished?.();
+      } catch (error) {
+        if (listening.signal.aborted) return;
+        if (error.rejected) {
+          pending = null;
+          fields.disabled = false;
+          status.textContent = "Nothing was handed off. " + error.message;
+        } else {
+          submit.textContent = "Retry handoff";
+          status.textContent = "The outcome is unknown. Retry to safely send the same request.";
+        }
+        submit.disabled = false;
+      }
+    });
+    on(shift, "change", () => { items.disabled = shift.checked; });
+    on(document.querySelector("#operator-handoff-close"), "click", () => modal.close());
+    on(modal, "close", () => {
+      if (modal.open || !trigger) return;
+      // The board rebuilds its rows while the dialog is open.
+      const current = trigger.isConnected ? trigger
+        : document.querySelector('[data-focus="' + CSS.escape(trigger.dataset.focus) + '"]');
+      current?.focus({ preventScroll: true });
+    });
+    source.openHandoff = open;
+    source.hasPendingHandoff = () => Boolean(pending);
+    return () => {
+      generation++;
+      listening.abort();
+      if (modal.open) modal.close();
+      form.hidden = true;
+      status.textContent = "";
+    };
+  }
+
   const reportCopy = document.querySelector("#operator-report-copy");
   const reportCopyStatus = document.querySelector("#operator-report-copy-status");
   let reportMarkdown = null;
@@ -754,6 +906,7 @@
     source.openReport = output => openReport(source, output);
     // Viewers get a read-only board without intake or settings.
     clearCreate = source.readOnly ? undefined : newItem(source);
+    clearHandoff = source.handoff ? handoff(source) : undefined;
     clearSettings = source.readOnly ? undefined : settings(source);
     const cursorName = kind => page === "home" ? (kind === "closed" ? "recent" : kind) + "_cursor" : "cursor";
     unmount = window.PhalanxOperatorBoard.mount(board, source, {
@@ -784,6 +937,7 @@
     if (dialog.open) dialog.close();
     clearReport();
     clearCreate?.();
+    clearHandoff?.();
     clearSettings?.();
     unmount?.();
     unmount = undefined;
@@ -950,6 +1104,8 @@
     }
     // A local board opens without a token; otherwise the server returns 401 and the form appears.
     const source = client(null);
+    // A tokenless local board cannot prove that the owner is asking.
+    delete source.handoff;
     try {
       await source.boardAccess(readSignal());
       show(source);

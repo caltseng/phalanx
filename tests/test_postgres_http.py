@@ -195,6 +195,29 @@ class PostgresHTTPTest(PostgresHTTPFixture, unittest.TestCase):
         self.assertTrue(refreshed["live"])
         self.assertEqual(refreshed["wake_at"], wake["heartbeat_at"])
 
+    def test_owner_handoff_moves_a_writer_and_fences_the_source(self):
+        destination = self.clients[0].call("/v1/captains", {
+            "session_ref": "handoff-destination", "charter_revision": "test",
+            "pickup": {"repositories": {"repo": None}}})["id"]
+        row, queued = self.item("Handed over"), self.item("Queued")
+        binding = self.clients[0].call(self.route(row) + "/writer", {
+            "expected_version": row["execution"]["version"], "captain_id": self.captain["id"], "runtime": "test",
+            "nonce": "handoff-writer-nonce", "token_digest": digest("handoff-writer-token")})
+        body = {"destination_captain_id": destination, "item_ids": [row["id"], queued["id"]]}
+        receipt = self.clients[0].call("/v1/handoffs", body, key="postgres-handoff")
+        self.assertEqual(self.clients[1].call("/v1/handoffs", body, key="postgres-handoff"), receipt)
+        observed = self.clients[1].call(f"/v1/operator/items/{row['id']}")["item"]
+        self.assertEqual(observed["writer"]["captain_id"], destination)
+        self.assertEqual(observed["handoff"]["source_captain_id"], self.captain["id"])
+        pickup = self.clients[1].call(f"/v1/operator/items/{queued['id']}")["item"]["pickup"]
+        self.assertEqual(pickup["captain_ids"], [destination])
+        with self.assertRaisesRegex(ValueError, "only that Captain acts on it while live"):
+            self.clients[1].call(self.route(row) + "/writer/withdraw", {
+                "captain_id": self.captain["id"], "writer_id": binding["writer"]["id"], "reason": "mine"})
+        whole = self.clients[1].call("/v1/handoffs", {
+            "source_captain_id": destination, "destination_captain_id": self.captain["id"]}, key="postgres-shift")
+        self.assertCountEqual([item["item_id"] for item in whole["items"]], [row["id"], queued["id"]])
+
     def test_decoded_nul_is_rejected_without_writing(self):
         for field in ({"goal": "before\u0000after"}, {"extra": [{"key\u0000": "value"}]}):
             payload = {"repository_id": "repo", "goal": "Valid", **field}

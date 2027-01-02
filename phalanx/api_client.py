@@ -1,11 +1,11 @@
 """Authenticated Phalanx HTTP primitives shared by direct clients."""
 
-from http.client import HTTPException
+from http.client import HTTPException, RemoteDisconnected
 from itertools import count
 import json
 import logging
 import time
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
@@ -119,6 +119,12 @@ def _store_busy_retry(exc, detail):
     return isinstance(message, str) and message.endswith("; retry the same request")
 
 
+def _connection_reset(exc):
+    reason = exc.reason if isinstance(exc, URLError) else exc
+    # urllib's empty-response error also inherits ConnectionResetError.
+    return isinstance(reason, ConnectionResetError) and not isinstance(reason, RemoteDisconnected)
+
+
 class APIClient:
     def __init__(self, base_url, token, *, timeout=30, captain_id=None, captain_session=None):
         try:
@@ -167,6 +173,10 @@ class APIClient:
                                exc.code, detail) from exc
             except (OSError, HTTPException, ValueError) as exc:
                 remaining_preview_time(self.timeout)
+                if (attempt == 0 and (key or call.get_method() in {"GET", "HEAD", "OPTIONS", "PUT", "DELETE"})
+                        and _connection_reset(exc)):
+                    time.sleep(remaining_preview_time(0.25))
+                    continue
                 raise APIError(
                     f"Phalanx API unavailable for {route}: {exc}. "
                     "Any mutation's acceptance is unknown; reconcile status before retrying. "

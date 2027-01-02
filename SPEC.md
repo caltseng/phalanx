@@ -27,9 +27,9 @@ Operational detail lives in its canonical home:
 
 - [Removing obsolete Captain registrations](docs/api.md#removing-obsolete-captain-registrations)
   and [direct muster discovery](docs/configuration.md#direct-muster-discovery-and-status).
-- [Owner-directed Captain transfer](docs/direct-sessions.md#owner-directed-captain-transfer)
-  atomically ends an exact stale registration and moves open writer and intent coordination
-  to an exact live registration. The owner receipt is immutable and execution state stays intact.
+- [Owner handoff](docs/direct-sessions.md#hand-work-to-another-captain) atomically moves chosen
+  items or a whole shift to a live Captain, even from a live one. The owner receipt is immutable
+  and execution state stays intact.
 - [Deployment tooling and `deploy init`](docs/deployment.md),
   [local self-host services](docs/deployment.md#local-self-host-unsupported-for-production).
 
@@ -99,8 +99,9 @@ Operational detail lives in its canonical home:
   still be imported. Owner-approved issues are fetched individually, because approval changes
   nothing on GitHub.
 - Optional `post_merge_check` observes required CI or deployment on the delivered merge commit for up to
-  24 hours, stopping on success. Pending/failed/deployed/missing are flags, not stages or
-  delivery gates. Rechecks replace the latest signal; changed/removed config retires old
+  24 hours, stopping on success; a failure is observed until that commit or a later base-branch
+  commit containing it passes, and the passing commit is recorded. Pending/failed/deployed/missing
+  are flags, not stages or delivery gates. Rechecks replace the latest signal; changed/removed config retires old
   signals without extra provider reads.
 
 ## Dispatch and execution
@@ -145,7 +146,8 @@ unavailable resolved model without guessing. Keep the footer exactly once and la
    one native session. Registration atomically enforces one open writer per execution and
    the persisted dispatch Building and Total limits across all repositories. Dispatch pause stops new admissions.
    A known local launch blocker reported by a bounded runtime readiness check excludes that Captain
-   from new reservations, leaving existing bindings and other eligible Captains available.
+   from new reservations, leaving existing bindings and other eligible Captains available. A native
+   execution failure after confirmation is recorded on the item and recovered in the same binding.
 3. The writer uses an isolated item worktree, reads repository instructions and performs
    its stage. `phx work` submits progress, result/evidence or a focused question using the
    credential in the item's Git directory. Never expose it in chat or commits.

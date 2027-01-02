@@ -746,7 +746,7 @@
       frame.style.width = width + "px";
       await new Promise(resolve => app.win.requestAnimationFrame(resolve));
       if (width <= 600) {
-        assert([...app.doc.querySelectorAll("button.title, .writer[href], .captains a, .pager button, .fgroup > summary")]
+        assert([...app.doc.querySelectorAll("button.title, .writer[href], .captains a, .pager button, .flag-line :is(a, button)")]
           .filter(node => node.getClientRects().length).every(node => {
             const box = node.getBoundingClientRect();
             return box.width >= 44 && box.height >= 44;

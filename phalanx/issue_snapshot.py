@@ -6,7 +6,7 @@ import json
 import os
 import subprocess
 
-from .github import GitHubClient, github_repository
+from .github import GitHubClient, gh_cli_token, github_repository
 
 
 def is_owner_comment(comment, repository, settings):
@@ -47,11 +47,9 @@ def writer_issue_snapshot(repository, number):
     token = os.environ.get("PHALANX_GITHUB_TOKEN")
     if not token:
         try:
-            auth = subprocess.run(["gh", "auth", "token", "--hostname", "github.com"],
-                                  capture_output=True, text=True, timeout=10, check=True)
+            token = gh_cli_token()
         except (OSError, subprocess.SubprocessError) as error:
             raise ValueError("Sign in with gh or set PHALANX_GITHUB_TOKEN to read the source issue") from error
-        token = auth.stdout.strip()
     if not token:
         raise ValueError("GitHub authentication did not provide a token for the source issue")
     return read_issue_snapshot(GitHubClient(*repository.split("/"), token=token), number)

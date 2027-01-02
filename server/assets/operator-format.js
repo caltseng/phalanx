@@ -2,9 +2,44 @@
   "use strict";
 
   const GLYPH = { attn: "!", ok: "✓", fail: "✕", muted: "–" };
-  const DISPLAY_LABEL = { checked_in: "Merged", no_change: "Verified no change", queue_backlogged: "Queue backlogged",
-    captain_idle_with_work: "Dispatch overdue",
-    idle_capacity_with_queued_work: "Idle capacity with queued work" };
+  const DISPLAY_LABEL = { checked_in: "Merged", no_change: "Verified no change" };
+  // Flag kind: [what happened, who acts next]. Recorded owner notices and recovery text can override the actor.
+  const FLAG_KINDS = {
+    active_overdue: ["Still running after 90 minutes", "captain"],
+    captain_idle_with_work: ["Ready for over an hour with no writer", "captain"],
+    captain_stale: ["Stopped sending heartbeats", "captain"],
+    checks_failed: ["Required PR checks failed", "writer"],
+    checks_refresh_failed: ["Prepared checks could not be refreshed", "captain"],
+    deployed: ["Deployed", "nobody"],
+    deployment_failed: ["Deployment failed", "captain"],
+    deployment_missing: ["Deployment did not finish within 24 hours", "you"],
+    deployment_pending: ["Deployment has not finished yet", "nobody"],
+    draft_required: ["PR is ready but should have stayed a draft", "writer"],
+    duplicate_writer: ["A second session is working on this item", "captain"],
+    flaky_test_suspected: ["Test looks flaky", "captain"],
+    head_drift: ["PR changed after its last recorded version", "writer"],
+    idle_capacity_with_queued_work: ["Still queued although writer slots are free", "captain"],
+    independent_review_gate_violation: ["Merged without a recorded independent review", "captain"],
+    independent_review_order_uncertain: ["Unclear whether the review came before the merge", "captain"],
+    launch_unconfirmed: ["Writer never confirmed that it started", "captain"],
+    merge_after_execution_stopped: ["Merged after the work was stopped", "captain"],
+    merge_conflict: ["PR conflicts with its base branch", "writer"],
+    merge_outside_check_in_target: ["Merged when it should have stopped at ready", "captain"],
+    no_live_captain: ["No Captain is running while work is open", "captain"],
+    no_progress: ["Writer has reported no progress for over two hours", "captain"],
+    observation_stale: ["GitHub status is out of date", "captain"],
+    orphan_session: ["Not registered to any writer or Captain", "captain"],
+    pickup_blocked: ["Ready to start, but no Captain can pick it up", "captain"],
+    pr_closed: ["PR was closed without merging", "captain"],
+    pre_pr_checks_failed: ["Local checks failed", "writer"],
+    quarantine_soak_overdue: ["Quarantined test has not finished its trial runs", "captain"],
+    queue_backlogged: ["Waiting longer than usual for a writer", "nobody"],
+    reconciler_stale: ["Stopped reporting to the server", "captain"],
+    review_feedback: ["PR has unresolved review feedback", "writer"],
+    unpublished_branch_merged: ["Branch merged without a pull request", "captain"],
+    writer_stopped: ["Writer stopped without a result", "captain"],
+    wrong_base: ["PR targets the wrong branch", "writer"]
+  };
   const RUNTIME_NAMES = new Map([
     ["codex", "Codex"], ["copilot-app", "GitHub Copilot app"],
     ["copilot-cli", "GitHub Copilot CLI"], ["claude-code", "Claude Code"]
@@ -34,6 +69,26 @@
   function label(value) {
     return DISPLAY_LABEL[value] || (value ? String(value).replaceAll("_", " ") : "unknown");
   }
+
+  // Some stored kinds end in a hash that separates otherwise identical flags.
+  const flagKind = flag => String(flag.kind || "").replace(/_[0-9a-f]{12,}$/, "");
+
+  function flagName(flag) {
+    const kind = flagKind(flag);
+    if (kind === "orphan_session" && flag.retained) return "Kept until its writer ends";
+    if (kind === "orphan_session" && /^Session \S+ archive /.test(flag.reason || "")) return "Could not be archived";
+    return FLAG_KINDS[kind]?.[0] || sentenceCase(label(kind));
+  }
+
+  function flagActor(flag) {
+    const recovery = flag.recovery || "";
+    if (flag.notifyOwner || /^(The owner|Operator)\b/.test(recovery)) return "you";
+    if (/^(Informational|Acknowledged)\b/.test(recovery)) return "nobody";
+    if (/^(The writer|Assessment\/action actor: Writer)\b/.test(recovery)) return "writer";
+    return FLAG_KINDS[flagKind(flag)]?.[1] || "captain";
+  }
+
+  const sentenceCase = text => text.charAt(0).toUpperCase() + text.slice(1);
 
   function short(value) {
     return value ? String(value).slice(0, 8) : "";
@@ -83,11 +138,19 @@
   function ago(value, now, attrs = {}) {
     const time = epoch(value);
     if (time == null) return h("span", { class: "faint", text: "—", ...attrs });
-    const text = relativeAge(time - now, "compact");
     const { "aria-label": context, ...rest } = attrs;
-    return h("time", { datetime: new Date(time).toISOString(), title: stamp(time), ...rest,
-      "data-age-context": context,
-      "aria-label": [context, text, stamp(time)].filter(Boolean).join(" · "), text });
+    const node = h("time", { datetime: new Date(time).toISOString(), title: stamp(time), ...rest,
+      "data-age-context": context });
+    updateAge(node, now);
+    return node;
+  }
+
+  function updateAge(node, now) {
+    const time = epoch(node.dateTime);
+    const text = relativeAge(time - now, node.dataset.age || "compact");
+    if (node.textContent === text) return;
+    node.textContent = text;
+    node.setAttribute("aria-label", [node.dataset.ageContext, text, node.title].filter(Boolean).join(" · "));
   }
 
   function sessionTarget(record) {
@@ -172,18 +235,61 @@
   const mark = kind => icon(ICONS[kind] ? kind : "idle", "1em", { class: "status-mark mark-" + kind });
   const toolbarIcon = kind => icon(kind, "18");
 
-  function colorIdentity(id, node) {
+  function identityHash(id) {
     let hash = 2166136261;
     for (const char of id) hash = Math.imul(hash ^ char.charCodeAt(0), 16777619);
+    return hash >>> 0;
+  }
+
+  function colorIdentity(id, node, reserved) {
     // Golden-angle spacing avoids near-identical colors for neighboring ID hashes.
-    const hue = (hash >>> 0) * 137.508 % 360;
+    const hue = identityHash(id) * 137.508 % 360;
+    const [light, dark] = reserved || ["hsl(" + hue + " 65% 30%)", "hsl(" + hue + " 65% 74%)"];
     // Set the property through CSSOM; style attributes are blocked by the dashboard CSP.
-    node.style.setProperty("--identity-color",
-      "light-dark(hsl(" + hue + " 65% 30%), hsl(" + hue + " 65% 74%))");
+    node.style.setProperty("--identity-color", "light-dark(" + light + ", " + dark + ")");
     return node;
   }
 
-  // Vendor app icons, bundled unmodified; see runtime-icons/SOURCES.md. Other runtimes keep the tooling glyph.
+  // [light, dark] pairs, one for each Captain the API can list. The first HELMET_FIRST_CHOICES are the furthest apart.
+  const HELMET_COLORS = [
+    ["#15586a", "#249ebd"], ["#8a7b1d", "#f5e05d"], ["#685bfc", "#c4c9fc"], ["#2e066b", "#9174f9"],
+    ["#84097f", "#fa6cf1"], ["#1d2f04", "#61911c"], ["#80361b", "#c5907e"], ["#d13760", "#f9356f"],
+    ["#227008", "#88bf7c"], ["#4d2641", "#c967ac"], ["#8d5a6a", "#f89fbb"], ["#523a9a", "#9d97c8"],
+    ["#37796d", "#72e5d0"], ["#537abb", "#477ed8"], ["#1c500e", "#4ace21"], ["#b0451a", "#ea5b1e"],
+    ["#914aa1", "#c951e4"], ["#aa27ed", "#cb91f4"], ["#675e2d", "#d5bf36"], ["#13284b", "#659dfb"],
+    ["#7a3258", "#ff4fb2"], ["#ad0445", "#eb7289"], ["#431c03", "#f88f4f"], ["#563e0e", "#967c4f"],
+    ["#3a00b6", "#787caa"]
+  ];
+  const HELMET_FIRST_CHOICES = 8;
+  const HELMET_KEY = "phalanx-scribe-helmets";
+  let helmets = savedHelmets();
+
+  function savedHelmets() {
+    try { return new Map(Object.entries(JSON.parse(localStorage.getItem(HELMET_KEY)) || {})); } catch { return new Map(); }
+  }
+
+  // Open Captains hold distinct colors until they end. Saving them keeps reloads and other tabs consistent.
+  function reserveHelmets(captains) {
+    const open = captains.filter(captain => captain.state !== "ended").map(captain => captain.id).sort();
+    const next = new Map();
+    const used = new Set();
+    const reserve = (id, color) => {
+      if (next.has(id) || used.has(color) || !Object.hasOwn(HELMET_COLORS, color)) return;
+      next.set(id, color);
+      used.add(color);
+    };
+    const saved = savedHelmets();
+    for (const held of [saved, helmets]) for (const id of open) if (held.has(id)) reserve(id, held.get(id));
+    for (const id of open) {
+      reserve(id, identityHash(id) % HELMET_FIRST_CHOICES);
+      reserve(id, HELMET_COLORS.findIndex((_, color) => !used.has(color)));
+    }
+    helmets = next;
+    try { localStorage.setItem(HELMET_KEY, JSON.stringify(Object.fromEntries(next))); } catch { /* Storage may be unavailable. */ }
+  }
+
+  // Unmodified Copilot and Codex app icons, and the Claude symbol on white; see runtime-icons/SOURCES.md.
+  // Other runtimes keep the tooling glyph.
   const RUNTIME_APP_ICONS = new Map([["copilot-app", "github-copilot-app"], ["codex", "codex-app"],
     ["claude-code", "claude-app"]]);
   const RUNTIME_ICON_BASE = new URL("runtime-icons/", document.currentScript.src).href;
@@ -235,8 +341,8 @@
     const word = captain?.live ? "live" : captain?.stale ? "stale" : captain?.state || "status unavailable";
     return colorIdentity(id, sessionNode(captain, { class: "captain-helmet",
       title: "Captain " + short(id) + " · " + word,
-      "aria-label": "Open Captain " + short(id), "data-focus": focus },
-    glyph(health, word, "captain")));
+      "aria-label": "Open Captain " + short(id), "data-focus": focus, "data-tooltip": "Captain " + short(id) },
+    glyph(health, word, "captain")), HELMET_COLORS[helmets.get(id)]);
   }
 
   function machineMarker(name) {
@@ -244,7 +350,8 @@
       title: "Machine: " + name, "aria-label": "Machine: " + name }, icon("machine", "16")));
   }
 
-  window.PhalanxOperatorFormat = { brand, label, short, firstLine, epoch, localTime, stamp, ago,
+  window.PhalanxOperatorFormat = { brand, label, short, firstLine, epoch, localTime, stamp, ago, updateAge,
+    flagKind, flagName, flagActor,
     closedTiming, sessionTarget, sessionNode, prNumber, outcomeKey, legacySupersedingItem, shortfall, tone,
-    toolbarIcon, runtimeIcon, glyph, flagGlyph, captainEnvironment, captainHelmet, machineMarker };
+    toolbarIcon, runtimeIcon, glyph, flagGlyph, captainEnvironment, captainHelmet, reserveHelmets, machineMarker };
 })();

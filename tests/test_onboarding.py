@@ -1,10 +1,11 @@
+import errno
 import io
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 from http.client import RemoteDisconnected
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 from unittest.mock import Mock, patch
 
 from phalanx.api_client import APIClient, APIError, NoRedirect
@@ -166,7 +167,7 @@ class DiscoveryTests(unittest.TestCase):
                          ("Bearer token", "retry"))
         self.assertEqual(call.kwargs["timeout"], 30)
 
-    def test_api_client_retries_only_explicit_store_busy_refusal(self):
+    def test_api_client_only_retries_explicit_store_busy_http_errors(self):
         busy = HTTPError("http://localhost:8000/v1/items", 503, "Busy",
                          {"Retry-After": "1"},
                          io.BytesIO(b'{"detail":"SQLite store busy waiting for write admission; '
@@ -205,7 +206,7 @@ class DiscoveryTests(unittest.TestCase):
         failures = [
             (HTTPError(url, status, "Unavailable", {"Retry-After": "1"},
                        io.BytesIO(b'{"detail":"upstream unavailable"}')), f"HTTP {status}")
-            for status in (429, 503, 504)
+            for status in (401, 403, 429, 503, 504)
         ] + [
             (RemoteDisconnected("before response"), "acceptance is unknown"),
             (TimeoutError("caller deadline"), "acceptance is unknown"),
@@ -222,6 +223,42 @@ class DiscoveryTests(unittest.TestCase):
                 self.assertEqual(send.call_args.kwargs["timeout"], 10)
                 self.assertEqual(send.call_args.args[0].get_header("Idempotency-key"), "cold-write")
                 sleep.assert_not_called()
+
+    def test_connection_reset_replays_safe_requests_once(self):
+        for method, body, key, reset in (
+            (None, None, None, ConnectionResetError(errno.ECONNRESET, "reset")),
+            ("PUT", {"state": "active"}, None, ConnectionResetError(0, "reset", None, 10054)),
+            ("PATCH", {"version": 1}, "same-request", URLError(ConnectionResetError("reset"))),
+        ):
+            with self.subTest(method=method), patch("phalanx.api_client.time.sleep") as sleep:
+                client = APIClient("http://localhost:8000", "token")
+                client.opener.open = Mock(side_effect=[reset, io.BytesIO(b'{"ok": true}')])
+                self.assertEqual(client.call("/v1/resource", body, method=method, key=key), {"ok": True})
+                first, second = (call.args[0] for call in client.opener.open.call_args_list)
+                self.assertEqual((first.full_url, first.get_method(), first.data, first.headers),
+                                 (second.full_url, second.get_method(), second.data, second.headers))
+                sleep.assert_called_once_with(0.25)
+
+    def test_two_connection_resets_report_api_unavailable(self):
+        with patch("phalanx.api_client.time.sleep") as sleep:
+            client = APIClient("http://localhost:8000", "token")
+            last_reset = ConnectionResetError(errno.ECONNRESET, "second reset")
+            client.opener.open = Mock(side_effect=[ConnectionResetError("first reset"), last_reset])
+            with self.assertRaisesRegex(APIError, "Phalanx API unavailable.*second reset") as error:
+                client.call("/v1/resource")
+            self.assertIsNone(error.exception.status)
+            self.assertIs(error.exception.__cause__, last_reset)
+            self.assertEqual(client.opener.open.call_count, 2)
+            sleep.assert_called_once_with(0.25)
+
+    def test_connection_reset_does_not_replay_unkeyed_post(self):
+        with patch("phalanx.api_client.time.sleep") as sleep:
+            client = APIClient("http://localhost:8000", "token")
+            client.opener.open = Mock(side_effect=ConnectionResetError("reset"))
+            with self.assertRaisesRegex(APIError, "acceptance is unknown"):
+                client.call("/v1/items", {"goal": "report"})
+            client.opener.open.assert_called_once()
+            sleep.assert_not_called()
 
     def test_transport_preserves_unicode_and_reports_invalid_responses(self):
         payload = {"note": "\u6f22\u5b57 \U0001f6e1"}

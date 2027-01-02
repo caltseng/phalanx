@@ -8,7 +8,7 @@ version = "0.1.0"
 description = "Python clients and deployment tooling for the Phalanx Go HTTP service"
 readme = "README.md"
 requires-python = ">=3.12"
-dependencies = ["pydantic>=2,<3"]
+dependencies = ["pydantic>=2,<3", "websockets>=15,<16"]
 
 [tool.setuptools]
 include-package-data = false

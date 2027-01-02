@@ -66,6 +66,9 @@ const CaptainWakeWatermarkScope = "captain-wake-watermark"
 // CaptainWakeKey identifies the captain-wake receipt for one heartbeat.
 func CaptainWakeKey(id, heartbeatAt string) string { return id + "@" + heartbeatAt }
 
+// ItemHandoffScope receipts hold each execution's latest owner handoff, keyed by execution ID.
+const ItemHandoffScope = "item-handoff"
+
 type CaptainIntent struct {
 	WriterID    string `json:"writer_id"`
 	ItemID      string `json:"item_id"`
@@ -215,6 +218,12 @@ type Number json.Number
 type CancellationEvent struct {
 	ExecutionID, ItemID, Details string
 	Version                      int64
+}
+
+// FlagSubject names the work behind an execution's flags.
+type FlagSubject struct {
+	ExecutionID, RepositoryID string
+	Goal, DisplayTitle, PRURL *string
 }
 
 type OperatorItemTitle struct {

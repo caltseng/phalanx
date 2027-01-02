@@ -41,11 +41,11 @@ flowchart LR
     API["HTTP API: server-owned transitions"] --> DB[("Server store: SQLite (local default) or PostgreSQL (Cloud SQL in production)")]
 ```
 
-The arrows name the initiating caller, not an API push channel. Scribe polls the API;
-Native sessions verify their own runtime bindings; the API does not attest those
-identities. Captains inspect native sessions themselves; writers submit their own results. The
-reconciler does not launch sessions or merge PRs. Its only GitHub writes are
-[source-issue closures](direct-path.md#run-the-github-reconciler) after a verified full delivery.
+Arrows name the caller, not an API push channel. Scribe uses [adaptive polling](../DASHBOARD.md#performance-and-data).
+Native sessions verify runtime bindings, Captains inspect sessions, and writers submit
+results. The reconciler's only GitHub writes are [source-issue closures](direct-path.md#run-the-github-reconciler)
+after verified delivery. The [Windows launcher](self-host.md#windows-reconciler-restart)
+owns the reconciler process tree. Server transactions protect writes.
 
 | Boundary | Authoritative state / responsibility | Implementation |
 | --- | --- | --- |
@@ -53,12 +53,12 @@ reconciler does not launch sessions or merge PRs. Its only GitHub writes are
 | Python API clients | One authenticated, no-redirect transport, shared repository-remote lookup and bounded execution pagination, and shared CLI JSON output | [API client](../phalanx/api_client.py), [JSON utilities](../phalanx/json_utils.py) |
 | GitHub | PR identity, actual head/base, checks, feedback, merge and deployment facts | [GitHub reader](../phalanx/github.py), [native reconciliation](../server/internal/application/reconciliation.go) |
 | Captain runtime | Native launch/discovery, charter-delegated intake, coordination, escalation, shift handoff and cleanup | [shift client](../phalanx/shift.py), [shift CLI](../phalanx/shift_cli.py), [client check](../phalanx/client_check.py), [archive checks](../phalanx/shift_archive.py), [Codex path-based launch](../phalanx/codex_threads.py), [Claude Code Captain start, handoff and keeper](../phalanx/claude_captain.py), [readiness](../phalanx/claude_readiness.py), [charter and shift config](../phalanx/charter.py), [Captain prompt](../phalanx/prompts/captain.md), [intake policy](../phalanx/prompts/intake.md), [keeper prompt](../phalanx/prompts/keeper.md) |
-| Pickup projection | Routing, Captain-local launch readiness, capacity, holds, waits and flags shown on the board and to writers, plus [owner-directed Captain transfer](direct-sessions.md#owner-directed-captain-transfer) | [captains](../server/internal/application/captains.go), [pickup](../server/internal/application/pickup.go), [operator views](../server/internal/application/operator.go) ([lists](../server/internal/application/operator_list.go), [timeline](../server/internal/application/operator_timeline.go)), [flags](../server/internal/application/flags.go) |
+| Pickup projection | Routing, Captain-local launch readiness, capacity, holds, waits and flags shown on the board and to writers, plus [owner handoff](direct-sessions.md#hand-work-to-another-captain) | [captains](../server/internal/application/captains.go), [handoffs](../server/internal/application/handoffs.go), [pickup](../server/internal/application/pickup.go), [operator views](../server/internal/application/operator.go) ([lists](../server/internal/application/operator_list.go), [timeline](../server/internal/application/operator_timeline.go)), [flags](../server/internal/application/flags.go) |
 | Scribe browser | Board rendering, Markdown, authenticated fetches and forms; session targets are resolved by the server | [static assets](../server/assets), [session targets](../phalanx/session_links.py) |
 | Writer runtime | Implement, run repository checks, self-review, commit, publish, and fix its primary PR through delivery | [native writer binding](../server/internal/application/writers.go), [work CLI](../phalanx/work_cli.py), [worker prompt](../phalanx/prompts/worker.md); [host publication](sandboxed-publication.md) for [sandboxed writers](../phalanx/publication.py) |
 | Execution host | Mapped checkouts, isolated item worktrees, Git credentials, prepared checks environments, scoped credential files and artifacts | [workspaces](../phalanx/workspaces.py), [Git execution](../phalanx/git.py) ([settings](repository-git-settings.md)), [configuration](configuration.md) |
 | Direct maintenance and handoff | Local cadence and exact worktree receipts; durable Captain lineage carries native cleanup obligations without granting native authority | [batch client](../phalanx/maintenance.py), [removal fence](../phalanx/reclaim_fence.py), [archive checks](../phalanx/shift_archive.py), [operator guide](worktree-inventory.md) |
-| PostgreSQL wake coordination | Database-wide reservation, creator and drain fences, and ordered rollout audits; the opt-in receiver and external producers share this row. | [application](../server/internal/application/wake.go), [additive schema](../server/internal/postgres/migrations/010_maintenance_wake.sql), [rollout proposal](cloud-run-scale-to-zero.md) |
+| PostgreSQL wake coordination | Database-wide reservation, creator and drain fences, and ordered rollout audits; the receiver and external producers share this row. | [application](../server/internal/application/wake.go), [additive schema](../server/internal/postgres/migrations/010_maintenance_wake.sql), [design](cloud-run-scale-to-zero.md) |
 | Reconciler | Post independent provider observations, share default-branch [quarantine soak](flaky-tests.md) evidence across writerless monitors, maintain flaky-test suspicion flags, reconcile source issues after check-in, run trusted local checks serially, and notify on owner-needed flags | [reconciler](../phalanx/reconciler.py), [soak evidence](../phalanx/quarantine.py), [issue closure client](../phalanx/issue_closure.py), [server claims and outcomes](../server/internal/application/issue_closure.go), [validation policy](validation-policy.md) |
 | Observed usage | Optional allowlisted native writer measurements, separate from lifecycle state | [contract](usage.md), [native projection](../server/internal/application/usage.go) |
 | Provider quota | Captain-reported quota from verified provider sources per runtime/account, with an optional owner threshold that applies scoped pauses | [contract](work-items.md#provider-quota-monitoring), [collectors](../phalanx/quota.py), [native projection](../server/internal/application/quota.go) |
@@ -71,9 +71,10 @@ launch replay and exclusion; they are not execution journals.
 Startup and maintenance loops remain the defaults. The opt-in
 [maintenance receiver](../server/README.md#maintenance-receiver) runs fenced,
 [bounded passes](../server/internal/application/maintenance.go).
-[External mode](cloud-run-scale-to-zero.md) replaces both loops, records the
-audit epoch before listening, and schedules Cloud Tasks from committed state
-before writing the HTTP response. An independent sweep recovers missed wakes.
+The [hosted external mode](cloud-run-maintenance-rollout.md) replaces both loops,
+records the audit epoch before listening, and schedules Cloud Tasks from committed
+state before responding. Cloud Scheduler recovers missed wakes every five minutes.
+GitHub and worktree duties remain local.
 
 ## One writer, separately fenced stages
 

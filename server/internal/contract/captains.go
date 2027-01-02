@@ -177,42 +177,47 @@ func ValidateCaptainRetirement(value any, keys []string) (CaptainRetirement, []I
 	return result, v.issues
 }
 
-type CaptainTransfer struct {
-	SourceSessionRef      string `json:"source_session_ref"`
-	ExpectedHeartbeatAt   string `json:"expected_heartbeat_at"`
-	DestinationCaptainID  string `json:"destination_captain_id"`
-	DestinationSessionRef string `json:"destination_session_ref"`
-	Reason                string `json:"reason"`
+// Handoff names the live Captain that takes over either chosen items or a source Captain's whole shift.
+type Handoff struct {
+	DestinationCaptainID string   `json:"destination_captain_id"`
+	SourceCaptainID      *string  `json:"source_captain_id"`
+	ItemIDs              []string `json:"item_ids"`
+	Reason               string   `json:"reason"`
 }
 
-func ValidateCaptainTransfer(value any, keys []string) (CaptainTransfer, []Issue) {
+func ValidateHandoff(value any, keys []string) (Handoff, []Issue) {
 	body, ok := object(value)
 	prefix := []any{"body"}
 	if !ok {
-		return CaptainTransfer{}, modelIssue(prefix)
+		return Handoff{}, modelIssue(prefix)
 	}
 	v := validator{}
-	var result CaptainTransfer
-	fields := []struct {
-		name string
-		dest *string
-		max  int
-	}{
-		{"source_session_ref", &result.SourceSessionRef, 200},
-		{"expected_heartbeat_at", &result.ExpectedHeartbeatAt, 100},
-		{"destination_session_ref", &result.DestinationSessionRef, 200},
-		{"reason", &result.Reason, 16000},
-	}
-	for _, field := range fields {
-		if value, exists := v.required(body, field.name, prefix); exists {
-			*field.dest = v.text(value, location(prefix, field.name), true, 1, field.max, nil)
-		}
-	}
+	result := Handoff{ItemIDs: []string{}, Reason: "Requested by the owner"}
 	if value, exists := v.required(body, "destination_captain_id", prefix); exists {
 		result.DestinationCaptainID = v.text(value, location(prefix, "destination_captain_id"), false, 0, 0, identifier)
 	}
-	v.extras(keys, []string{"source_session_ref", "expected_heartbeat_at", "destination_captain_id",
-		"destination_session_ref", "reason"}, prefix)
+	if value, exists := body["source_captain_id"]; exists && value != nil {
+		text := v.text(value, location(prefix, "source_captain_id"), false, 0, 0, identifier)
+		result.SourceCaptainID = &text
+	}
+	if value, exists := body["item_ids"]; exists {
+		seen := map[string]bool{}
+		v.list(value, location(prefix, "item_ids"), 100, func(entry any, at []any) {
+			id := v.text(entry, at, false, 0, 0, identifier)
+			if seen[id] {
+				v.issue("Item IDs should be unique", at)
+			}
+			seen[id] = true
+			result.ItemIDs = append(result.ItemIDs, id)
+		})
+	}
+	if reason := v.optionalText(body, "reason", prefix); reason != nil {
+		result.Reason = *reason
+	}
+	if len(v.issues) == 0 && (result.SourceCaptainID == nil) == (len(result.ItemIDs) == 0) {
+		v.issue("Name either item_ids or a source_captain_id", prefix)
+	}
+	v.extras(keys, []string{"destination_captain_id", "source_captain_id", "item_ids", "reason"}, prefix)
 	return result, v.issues
 }
 
